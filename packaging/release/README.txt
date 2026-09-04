@@ -1,4 +1,4 @@
-Elden Ring Native Windowed HDR 1.0.0
+Elden Ring Native Windowed HDR 1.0.2
 =====================================
 
 WHAT THIS MOD DOES
@@ -56,6 +56,13 @@ If Windows HDR is disabled or the active display/swap chain does not meet the
 required HDR conditions, the in-game HDR option will remain unavailable. The
 mod does not and cannot turn an SDR display into an HDR display.
 
+The game swap chain still uses a 10-bit HDR10 format. If Windows reports an
+8-bpc active wire format on an otherwise valid HDR output, version 1.0.2 allows
+it and writes a COMPATIBILITY warning to the log. This is not an SDR/PQ color-
+space mismatch, but final output precision is lower and gradient banding may be
+more visible. Select 10 bpc in the GPU/display settings when the available link
+mode supports it.
+
 UNINSTALLATION
 --------------
 
@@ -67,9 +74,15 @@ TROUBLESHOOTING
 ---------------
 
 - Confirm that Windows HDR is enabled on the display showing the game.
+- In a v2 log, AdvancedColor active_mode=2 [HDR], hdr_active=true means the
+  output is actually using Windows HDR. active_mode=1 [WCG] is wide-gamut/
+  automatic color management and is not the same as Use HDR. The older v1
+  fallback likewise requires hdr_active=true and rejects WCG_enforced=true.
 - Check the COMPATIBILITY lines in the log. COMPATIBILITY FAILURE means the
   current game build or another mod changed critical code, so this mod will not
   enable windowed HDR.
+- A "COMPATIBILITY WARNING: allowing windowed HDR ... 8 bpc" line is a
+  precision notice, not a compatibility failure.
 - Keep EldenRingWindowedHDR.dll and EldenRingWindowedHDR.ini together in the
   natives folder.
 - Temporarily disable other DXGI/HDR mods if they also change swap-chain color
@@ -83,10 +96,16 @@ COMPATIBILITY NOTES
 The core HDR/SDR toggle, saved-state restoration, and ordinary windowed mode
 have been verified on both listed game builds on the current NVIDIA test
 system. The final cross-version runs also passed Alt+Tab and coexistence with
-UnlockTheFps. Windows HDR unavailable fallback and movement between two
-HDR-enabled displays were additionally verified on App Ver. 1.17. AMD, Intel,
-other drivers/displays, mixed HDR/SDR displays, Windows HDR hot changes,
-sleep/resume, and broad overlay/mod combinations are not yet fully verified.
+UnlockTheFps. Windows HDR unavailable-at-start fallback, movement between two
+HDR displays, 8-bpc HDR/SDR toggling, and movement between HDR and SDR displays
+also passed. Version 1.0.1 exposed stale DXGI state when Windows HDR changes on
+the same display. The 1.0.2 real-game regression on that NVIDIA/1.17 system
+passed Windows HDR off/on with stale raw DXGI state in both directions, including
+HDR activation on an 8-bpc secondary display. AMD, Intel, other drivers/displays,
+sleep/resume, and broad overlay/mod combinations are not yet fully visually
+verified. Diagnostic logs from one AMD system identified its 1.0.0
+failure as the old 10-bpc output gate rather than a known AMD API failure; this
+does not represent all AMD hardware.
 
 Future builds logged as "unknown executable accepted" remain experimental
 until they receive their own static review and real-game regression test.

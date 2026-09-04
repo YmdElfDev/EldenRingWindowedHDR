@@ -27,6 +27,22 @@
 均已通过静态双版本审计，并各以两次真实游戏启动完成动态解析、HDR/SDR 与持久化回归；不得
 把这台 NVIDIA 测试机上的双版本结果写成跨硬件通用支持。
 
+1.0.1 已处理首轮 AMD 诊断暴露的输出模式兼容性：同一台 AMD 电脑在 Windows HDR/PQ
+保持开启但活动线缆格式为 8 bpc 时，1.0.0 只因自身的 `BitsPerColor >= 10` 门槛而拒绝；改为
+10 bpc 后全部记录到的菜单、内部状态和 PQ/SDR API 转换成功，HDR 显示器为非主显示器也不
+构成限制。该轮尚无可归档的视觉结论，不能写成 AMD 全面实机通过。1.0.1 把输出位深降为
+去重质量警告，仍硬性要求 10 位游戏交换链、活动输出 PQ 和 `PRESENT` 支持；同时在 Present
+中以 500 ms 间隔监视活动输出变化并使候选缓存失效。
+
+2026-09-04 的两组有效 1.0.1 回归已经确认：当前 NVIDIA 环境中的 8 bpc HDR 开关、双 HDR
+显示器移动以及 HDR/SDR 显示器间移动均正常，受管 PQ/SDR 调用全部成功；但同一显示器原地
+切换 Windows HDR 时，保留的 `IDXGIOutput6::GetDesc1` 会继续报告旧 PQ 或 SDR，导致关闭后
+过曝、重新开启后不恢复。1.0.2 因此把 GDI 输出映射到 DisplayConfig target，以 Advanced
+Color 当前活动模式作为 HDR 热状态；原始 DXGI 色彩空间仅保留为诊断。ABI/状态单元测试、
+真实桌面探针和当前 NVIDIA／App Ver. 1.17 实机热切换均已通过：原始 DXGI 分别滞留在 PQ 与
+SDR 时，DisplayConfig 都能驱动正确的 SDR 恢复或 PQ 重提交，视觉未发现问题。AMD 第三组因
+测试者暂时无空未执行。
+
 ## 固定目标与外部资源
 
 已知分析目标有两个：
@@ -91,10 +107,16 @@
   无边框 `HDR→SDR→HDR`、启动自动恢复与 SDR 恢复均成功，1.17 还在普通窗口化
   `ResizeBuffers` 后重新提交 PQ。四份日志没有兼容失败、`SAFETY`、非零 HRESULT、设备移除
   或冲突，维护者确认视觉全部正常；同时加载 UnlockTheFps 与 Alt+Tab 在这组限定组合中通过。
-- 维护者追加实测已确认：Windows HDR 关闭时，即使 `mode = windowed_hdr`，HDR 选项也保持
+- 维护者追加实测已确认：启动前 Windows HDR 关闭时，即使 `mode = windowed_hdr`，HDR 选项也保持
   不可选择；两台显示器均开启 HDR 时，普通窗口可以跨两屏显示，也可以通过
   `Win + Shift + Left/Right` 在两屏间移动，HDR 画面仍正常。该轮未提供新的 DLL 日志，
-  因而属于用户操作与视觉确认；HDR/SDR 混合显示器、运行中热切换和断连仍待验证。
+  因而属于用户操作与视觉确认。1.0.1 后续已用日志与视觉确认 HDR/SDR 混合显示器迁移；
+  同屏运行中热切换暴露陈旧 DXGI 输出状态，1.0.2 已在当前 NVIDIA／1.17 环境修复并通过
+  双向陈旧状态实测；断连仍待验证。
+- 首轮 AMD 日志已确认一例灰显不是 AMD Hook/API 失败，而是 1.0.0 自身拒绝 8 bpc PQ 输出；
+  同机 10 bpc PQ 输出会得到 `eligible=true`、`effective_actual=true`，PQ 提交和 SDR 恢复
+  HRESULT 均成功。另一次日志确认 HDR 输出不必是主显示器。AGS 仅观察到成功的 `mode=0`
+  调用，窗口态 DWM/PQ 路径没有出现 `mode=2`；没有视觉记录，因此仍不能宣布 AMD 全面通过。
 - `FUN_140953A10` 只有两个已确认直接调用者：真正 HDR 行谓词 `FUN_140962B30` 和设置页
   初始化 `FUN_14093D730`。后者在可用性为假时会把局部 HDR 值同步为实际状态并经
   `FUN_14025C780` 写回；这是窗口态已保存 HDR 被压回关闭的直接解释。
@@ -111,7 +133,7 @@
 - `mode = unlock_hdr_menu` 仍先调用真正 HDR 行的原灰显谓词，然后只把其返回值改为
   `false`。它不主动调用 `SetColorSpace1`，实际设置仍由游戏自己的 setter 和应用链处理。
 - `mode = emulate_hdr_fullscreen_state` 同时解锁菜单，并观测 `FUN_141E9F4D0` 的原结果；仅当
-  实时配置、后端请求、10 位无边框 flip-model、PQ/10 bpc 输出和
+  实时配置、后端请求、10 位窗口态 flip-model、活动 PQ 输出和
   `CheckColorSpaceSupport(PRESENT)` 全部成立时，才把这一内部结果改为真。它不改变 DXGI 的
   真实全屏状态，也不主动设置 PQ。
 - 0.4.0 实测中，上述模式得到 `effective_actual=true`、`override=true`，并在关闭时可靠恢复，
@@ -120,14 +142,29 @@
 - `mode = emulate_hdr_and_set_pq` 继承全部严格检查；只记录后端请求，在对应 HDR 帧
   `Present` 前重新验证具体交换链/输出后提交 PQ，并在 HDR 关闭后的 SDR 帧 `Present` 前
   恢复此前观察到的颜色空间。
-  失败会按交换链锁存且不逐帧重试；冲突的外部 `SetColorSpace1` 会使实验放弃所有权。
+  实际 `SetColorSpace1` 失败会按交换链锁存且不逐帧重试；Present 前因输出变化造成的临时
+  候选拒绝只取消本次提交、使缓存失效并允许恢复后重试。冲突的外部 `SetColorSpace1` 会使
+  实验放弃所有权。
 - 0.5.0 实机已验证 `emulate_hdr_and_set_pq` 的正常 HDR、正常 SDR 恢复和成功 HRESULT。
 - `mode = windowed_hdr` 继承上述状态机，但不直接强制菜单结果；它 Hook 公共可用性函数，
-  仅在活动交换链通过 10 位、窗口态、flip-model、PQ 输出和 `PRESENT` 严格检查时把原生
-  false 覆盖为 true。它不区分无边框与普通窗口化，不创建 MOD 持久化布尔值，也不读写
+  仅在活动交换链通过 10 位格式、窗口态、flip-model、DisplayConfig 活动 HDR 和 `PRESENT`
+  严格检查时，才把原生 false 覆盖为 true。它不区分无边框与普通窗口化，不创建 MOD
+  持久化布尔值，也不读写
   `.sl2/.co2`。启动时实时配置尚为 unknown 时，只信任后端自身的已确认 HDR 请求位。
+- 1.0.1 不再要求 `IDXGI_OUTPUT_DESC1.BitsPerColor >= 10`；该字段描述活动显示线缆格式，
+  低于 10 时仍要求输出为 PQ 并记录精度/色带警告。Present Hook 每 500 ms 比较活动显示器、
+  桌面范围、色彩空间和位深；窗口移动、Windows HDR/输出模式变化、查询失败及恢复都会推进
+  revision，避免复用旧显示器的候选缓存。有效实测已确认 8 bpc 与跨屏路径，但同时确认
+  `GetDesc1` 在同屏 Windows HDR 热切换时会滞留。
+- 1.0.2 保留上述限流和严格交换链条件，同时用 `QueryDisplayConfig` 把 DXGI GDI 设备名唯一
+  映射到活动 target，并优先读取 Advanced Color v2 的 `activeColorMode=HDR`；只在 v2 明确
+  不支持时退回 v1；v1 还会拒绝 `wideColorEnforced`，避免把 Windows 11 的 SDR/WCG 自动
+  颜色管理误认成 HDR。映射歧义、查询失败或非 HDR 活动模式都会安全拒绝候选并恢复 SDR。
+  原始 `GetDesc1.ColorSpace` 继续记录，但不再作为系统 HDR 热状态的硬条件。当前 NVIDIA／
+  App Ver. 1.17 实机已确认：原始 DXGI 保持旧 PQ 时能恢复 SDR，保持旧 SDR 时也能重新启用
+  PQ；全部受管颜色空间调用成功，维护者视觉未发现问题。
 - 0.6.0 已实机验证 `windowed_hdr` 的无边框/普通窗口化正常 HDR、正常 SDR 恢复及游戏自身
-  持久化。1.0.0 的发布 INI 与缺省配置均默认 `windowed_hdr`；版本/输出/DXGI 前提不满足时
+  持久化。1.0.2 的发布 INI 与缺省配置均默认 `windowed_hdr`；版本/输出/DXGI 前提不满足时
   仍安全拒绝干预。
 - 旧 `mode = force_pq_if_hdr10` 会记录 `SAFETY` 并降级为 `observe`。
 - `src/game_compat.rs` 只扫描主模块可执行 PE 节，以多段签名唯一解析公共可用性、配置复制
@@ -142,7 +179,9 @@
 - 菜单、后端和公共可用性 Hook 在安装前还会复核解析时捕获的虚表邻项与函数首部；行为
   修改模式遇到未知前置 Hook 或任一 DXGI 前提失败时安全拒绝。安装逻辑位于
   `src/game_hdr.rs`。
-- `scripts/collect-logs.ps1` 用于保存每次启动会被覆盖的 DLL 日志及系统/GPU/EXE 指纹。
+- `scripts/collect-logs.ps1` 用于保存每次启动会被覆盖的 DLL 日志及系统/GPU/EXE 指纹；它会
+  核对日志自报版本与当前 `Cargo.toml`，并记录源日志路径、时间、SHA-256 与实际 DLL 路径，
+  防止把旧 MOD 目录中的日志误归档为当前版本证据。
 - `scripts/package.ps1` 若发现同版本包目录含 `test-results` 会拒绝覆盖，禁止绕过该保护删除
   实机证据。1.0.0 正式 ZIP 不再包含开发用 `docs` 和 `scripts`，只包含运行文件、双语 TXT
   README、许可证和第三方声明；脚本同时生成 `.sha256`。最终审计与证据边界见
@@ -202,7 +241,8 @@
 - 该视觉变化与静态写入链共同证明下游 HDR 状态已受影响；0.5.0 随后用 Present 同步
   `SetColorSpace1` 验证了颜色空间标签假设，并得到正常 HDR/SDR。
 - `SetHDRMetaData` 不是启用 HDR 的开关，只在确认游戏全屏基线确实使用且数值可靠时复现。
-- AMD 路径在交换链或显示模式变化后复现游戏自己的 AGS 调用；非 AMD 路径不得伪造 AGS。
+- AMD 路径继续记录游戏自己的 AGS 调用；首轮 AMD 窗口态日志没有 `mode=2` 但 DXGI 状态
+  转换成功，因此不得把缺少 `mode=2` 单独视为失败，也不得主动伪造 AGS 调用。
 
 ### 阶段 C：持久化、普通窗口化与用户功能（1.0.0 正式发布验收已完成）
 
@@ -214,8 +254,9 @@
   未出现问题。该结果只覆盖此明确组合，不能外推到其他 Overlay。
 - 继续以游戏自身序列化状态为唯一事实来源；不增加 MOD 状态文件，任何情况下都不直接
   改写 `.sl2/.co2`。
-- 待验证 HDR/SDR 混合显示器、显示器断连、HDR 开启期间切换独占全屏、Windows HDR
-  热切换、休眠恢复、AMD/Intel 及其他 Overlay/MOD 组合。
+- 待验证显示器断连、HDR 开启期间切换独占全屏、休眠恢复、8 bpc 渐变色带质量、AMD/Intel
+  及其他 Overlay/MOD 组合。HDR/SDR 混合显示器迁移和当前 NVIDIA 环境的 8 bpc 基本 HDR/SDR
+  已通过 1.0.1 实测；同屏 Windows HDR 热切换已通过 1.0.2 实测。
 
 ## Rust 与 DLL 约束
 
@@ -246,14 +287,18 @@ Cargo 参数。不能把“编译和单元测试通过”写成“游戏内 HDR 
 
 ## 实机验收下限
 
-- Windows HDR 已开启且 `IDXGIOutput6::GetDesc1` 报告 Advanced Color。
+- Windows DisplayConfig Advanced Color 状态报告当前活动模式为 HDR；原始
+  `IDXGIOutput6::GetDesc1.ColorSpace` 只作诊断，允许它在同屏热切换后短期或长期滞留。
 - 无边框状态下交换链为 `R10G10B10A2_UNORM`，颜色空间为
   `RGB_FULL_G2084_NONE_P2020`，并能稳定 Present。
+- 输出 `BitsPerColor < 10` 时必须出现一次兼容性警告，并额外观察渐变色带；它不是单独的拒绝
+  条件。能够选择 10 bpc 时仍优先使用 10 bpc。
 - 与全屏 HDR 基线相比没有灰雾、过曝、黑位抬升、色域裁切或重复色调映射。
 - Alt+Tab、改变分辨率、切换显示器、休眠恢复和 Windows HDR 状态变化均能安全恢复或
   明确回退。
-- 至少覆盖 AMD 与 NVIDIA；AMD 额外核对 `agsSetDisplayMode(mode = 2)`，NVIDIA 不依赖
-  AGS。记录 GPU、驱动、Windows 版本、显示器、连接方式和游戏文件哈希。
+- 至少覆盖 AMD 与 NVIDIA；AMD 额外记录全部 `agsSetDisplayMode` 参数和返回码，但只有原生
+  基线或明确视觉证据证明窗口态需要时才要求/复现 `mode = 2`。记录 GPU、驱动、Windows
+  版本、显示器、连接方式、活动输出位深和游戏文件哈希。
 - 与 ModEngine3、常用 Overlay 和 UnlockTheFps 同时加载不崩溃、不破坏 Hook 链。
 
 ## 文档与提交要求

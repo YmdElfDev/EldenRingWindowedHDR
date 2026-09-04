@@ -15,11 +15,22 @@
 最终跨版本回归又确认 App Ver. 1.16.2 与 1.17 都能由同一运行时解析器定位目标，并在真实
 游戏中完成窗口态 HDR/SDR、启动持久化与普通窗口化测试。
 
-这仍不是不受条件限制的通用 HDR MOD。现有运行时证据来自一台 NVIDIA 测试机，覆盖上述
+1.0.1 针对一台 AMD 测试机暴露的显示输出兼容性问题调整候选规则：游戏交换链仍必须是
+10 位 HDR10 格式，但 Windows 以 8 bpc 工作时不再被硬性拒绝，而会得到一次输出精度警告。
+维护者实测已确认 8 bpc HDR 开关和窗口跨 HDR/SDR 显示器的恢复链正常，也同时确认
+`IDXGIOutput6::GetDesc1` 在同一显示器原地切换 Windows HDR 时会持续返回旧色彩空间。
+1.0.2 因此改用 Windows DisplayConfig 的当前 Advanced Color 模式判断真正的 HDR/SDR/WCG
+热状态，仍以 500 ms 低频复核并保持所有交换链安全条件。当前 NVIDIA／App Ver. 1.17 实机
+已通过同屏 Windows HDR 关闭/开启以及移到 8 bpc 副屏后开启 HDR 的回归；原始 DXGI 分别滞留
+在旧 PQ 与旧 SDR 时仍能正确恢复 SDR 或重提交 PQ，全部受管调用成功，视觉未发现问题。
+
+这仍不是不受条件限制的通用 HDR MOD。完整视觉运行时证据来自一台 NVIDIA 测试机，覆盖上述
 两个游戏版本；维护者已
 额外确认 Windows HDR 关闭时选项会保持不可用，以及窗口可在两台均已开启 HDR 的显示器间
-移动或跨屏显示而不破坏 HDR。AMD、Intel、HDR/SDR 混合显示器、Windows HDR 热切换、
-休眠恢复和其他 DXGI Hook 共存仍待验证。
+移动或跨屏显示而不破坏 HDR。一台 AMD 测试机的日志已确认 1.0.0 的失败来自 MOD 自身的
+`BitsPerColor >= 10` 门槛，并确认 10 bpc PQ 输出和非主 HDR 显示器能通过全部 API 状态转换；
+该轮没有形成可归档的视觉结论。AMD/Intel 全面验证、休眠恢复和其他 DXGI Hook 共存仍待
+验证。
 
 ## 当前能做什么
 
@@ -28,19 +39,23 @@
 - 记录交换链创建、`GetDesc` / `GetDesc1`、`Present` / `Present1`、
   `SetFullscreenState`、`ResizeBuffers` / `ResizeBuffers1`、`ResizeTarget`、
   `CheckColorSpaceSupport`、`SetColorSpace1` 和 `SetHDRMetaData`；
-- 查询并记录 `IDXGIOutput6::GetDesc1` 的当前色彩空间、位深和亮度；
+- 查询并记录 `IDXGIOutput6::GetDesc1` 的色彩空间、位深和亮度，同时从 Windows
+  DisplayConfig 读取当前 Advanced Color 模式、HDR 用户状态、输出编码与位深；
 - 记录 AMD AGS 5.0.5 的 `agsSetDisplayMode` 参数与返回码；
 - 观测真正 HDR 行的原始灰显判断，并记录最终返回给 UI 的结果；
 - 记录真正 HDR 字段从 `MENU_OPTION_DATA +0x15` 提交到实时图形配置 `+0x1B` 的变化；
 - 观测 `FUN_141E9F4D0` 如何从 `IDXGISwapChain::GetFullscreenState` 计算游戏内部“实际 HDR
   状态”；
 - 在只解灰模式下仍完全保留该实际状态结果；
-- 在另一个显式实验模式下，经 10 位格式、无边框、flip-model、PQ 输出和 PRESENT 支持等
-  条件共同验证后，只模拟该内部状态结果，不修改 DXGI 的真实全屏状态；
+- 在另一个显式实验模式下，经 10 位交换链格式、窗口态、flip-model、活动 HDR 和 PRESENT
+  支持等条件共同验证后，只模拟该内部状态结果，不修改 DXGI 的真实全屏状态；
 - 在 0.5.0 的独立显式模式下，把 PQ 设置推迟到对应 HDR 帧的 `Present` 前，并在 HDR 关闭
   后于 SDR 帧 `Present` 前恢复此前观察到的颜色空间；
 - 在 0.6.0 的 `windowed_hdr` 模式下，只对满足同一严格候选检查的无边框/普通窗口交换链
   覆盖公共 HDR 可用性判断，避免设置页初始化把游戏已载入的 HDR 请求归一化为关闭；
+- 在 1.0.2 中每 500 ms 低频比较活动输出的显示器身份、桌面范围、DXGI 描述及 Windows
+  Advanced Color 状态；变化或查询失败/恢复时递增候选 revision，使没有 Resize 的纯窗口
+  移动和同屏 Windows HDR 切换也会重新验证；
 - 启动恢复时以游戏后端自己的已确认请求位为准，不创建第二份 HDR 状态，也不打开、解析或
   修改游戏存档；
 - 对已知 `eldenring.exe` 指纹复核动态解析结果；对未知哈希只在整组机器码、调用关系、
@@ -70,8 +85,11 @@ mode = windowed_hdr
 
 `windowed_hdr` 是正常用户功能模式。它继承 `emulate_hdr_and_set_pq` 的内部状态与 Present
 同步 PQ 状态机，但不再强行改写 HDR 行的最终灰显结果。它改为 Hook 真实公共可用性函数
-`FUN_140953A10`：原生全屏结果始终透传；原生结果为假时，只有活动交换链满足 10 位、窗口态、
-flip-model、PQ 输出和 `PRESENT` 支持才返回可用。该函数的两个已确认直接调用者同时负责菜单
+`FUN_140953A10`：原生全屏结果始终透传；原生结果为假时，只有活动交换链满足 10 位格式、
+窗口态、flip-model、Windows DisplayConfig 当前为 HDR 和 `PRESENT` 支持才返回可用。输出
+`IDXGI_OUTPUT_DESC1.BitsPerColor` 低于 10 不再单独否决 HDR，因为它描述显示链路而非游戏
+交换链；这种情况下日志会明确警告最终输出精度可能降低、色带可能更明显。`GetDesc1` 的
+色彩空间仍会记录，但因实测证明它在同屏热切换时可能持续为旧值，不再单独决定资格。该函数的两个已确认直接调用者同时负责菜单
 灰显和设置页初始化。0.6.0 六组实测已确认该方案能保留游戏自己的持久状态，并自然覆盖
 无边框与普通窗口化。
 
@@ -103,11 +121,12 @@ flip-model、PQ 输出和 `PRESENT` 支持才返回可用。该函数的两个�
 `Present` Hook 在对应 HDR 帧提交前重新验证交换链和输出，再调用 `SetColorSpace1(PQ)`；
 关闭 HDR 时则在对应 SDR 帧提交前恢复进入实验前最后观察到的颜色空间。它还具有以下保护：
 
-- 任一次受管颜色空间切换失败后锁存失败，不逐帧重试；
+- 实际 `SetColorSpace1` 失败后锁存失败，不逐帧重试；Present 前若只是因为窗口移动或输出
+  状态变化而不再满足候选，则取消本次提交、使缓存失效并允许条件恢复后重试；
 - 检测到冲突的外部 `SetColorSpace1` 时放弃争夺所有权；
 - 不修改交换链格式、HDR metadata、Windows HDR、真实全屏状态或 AGS。
 
-0.6.0 至 1.0.0 不把 HDR 开关映射成 MOD 配置项，也不读写 `.sl2/.co2`。六组实测已确认游戏
+0.6.0 至 1.0.2 不把 HDR 开关映射成 MOD 配置项，也不读写 `.sl2/.co2`。六组实测已确认游戏
 自身的状态可以在公共可用性修正后恢复，因此无需增加 MOD 状态文件；直接修改存档不在
 计划内。
 
@@ -127,7 +146,7 @@ flip-model、PQ 输出和 `PRESENT` 支持才返回可用。该函数的两个�
 .\scripts\package.ps1 -SkipBuild
 ```
 
-生成目录、ZIP 和 SHA-256 校验文件位于 `dist\EldenRingWindowedHDR-1.0.0`。发布 DLL 位于：
+生成目录、ZIP 和 SHA-256 校验文件位于 `dist\EldenRingWindowedHDR-1.0.2`。发布 DLL 位于：
 
 ```text
 target\x86_64-pc-windows-msvc\release\EldenRingWindowedHDR.dll
@@ -179,7 +198,11 @@ HDR 配置 `+0x1B` 的完整 `0→1→0` 链，但无边框开启后画面与关
 已知地址一致的目标，受管 PQ/SDR 转换全部成功；Alt+Tab 与同时加载 UnlockTheFps 也未出现
 问题。维护者后续又确认 Windows HDR 关闭时选项安全保持不可用，两台 HDR 显示器
 均开启时，窗口跨屏显示以及用 `Win + Shift + Left/Right` 在两屏间移动都能保持正常 HDR。
-当前未验证项转为跨硬件、HDR/SDR 混合显示器、Windows HDR 热切换、休眠恢复和其他 Hook
-共存。详细证据和测试顺序见
+后续 AMD 日志把一例“选项灰显”定位为 1.0.0 对 8 bpc PQ 输出的保守拒绝；同机改为
+10 bpc 后全部 DXGI/内部状态转换成功，非主 HDR 显示器也能被正确选择。1.0.1 已据此调整规则；
+维护者随后在真实游戏中确认了 8 bpc HDR/SDR、跨 HDR/SDR 迁移以及恢复，但同样实测确认
+同屏 Windows HDR 切换的 `GetDesc1` 结果会失效。1.0.2 的 DisplayConfig 修复已在当前
+NVIDIA／App Ver. 1.17 环境通过游戏内双向陈旧状态复测。当前未验证项包括跨硬件完整视觉
+结果、休眠恢复和其他 Hook 共存。详细证据和测试顺序见
 `docs/feasibility-analysis.zh-CN.md`、`docs/testing.zh-CN.md` 与
 `docs/final-audit.zh-CN.md`。

@@ -1,6 +1,6 @@
 # 游戏版本兼容性与运行时目标解析
 
-分析日期：2026-08-31
+分析日期：2026-09-04
 
 实现文件：`src/game_compat.rs`
 
@@ -61,6 +61,20 @@
 `COMPATIBILITY FAILURE`、安全回退、`SAFETY`、设备移除或 Hook 冲突。维护者确认四次视觉
 观察全部正常，并说明 1.16.2 使用与 1.17 相同的操作方法。测试时同时加载了 UnlockTheFps，
 Alt+Tab 也未出现问题；这只证明该次明确组合，不代表任意 Overlay/MOD 均兼容。
+
+1.0.1 只修改 `src/dxgi.rs` 的输出资格与活动输出缓存失效逻辑，没有改变
+`src/game_compat.rs`、任何签名、字段语义、trampoline 或 Hook 地址。两个已知 EXE 的本地
+解析单元测试继续通过，因此上述静态/动态版本证据仍适用。2026-09-04 的两组有效实测进一步
+确认当前 NVIDIA 环境中的 8 bpc HDR/SDR、双 HDR 显示器移动和 HDR/SDR 显示器迁移正常；
+同时发现保留的 `IDXGIOutput6::GetDesc1` 在同一显示器热切换 Windows HDR 时可能持续返回旧
+状态。
+
+1.0.2 只在 `src/windows.rs` 增加 DisplayConfig Advanced Color 查询，并在 `src/dxgi.rs`
+用它替代陈旧的 DXGI 输出色彩空间作为活动 HDR 热状态；游戏版本解析器、内部 Hook 和字段
+语义仍未改变。ABI/状态单元测试与本机真实桌面探针已通过；随后
+`20260904-131037-v102-windows-hdr-hot-change` 又在当前 NVIDIA／App Ver. 1.17 环境完成真实
+游戏热切换，已知 RVA、运行时结构解析和全部 Hook 正常。该结果验证的是 1.17 上的新输出
+状态路径，不额外扩大未知游戏版本或其他硬件的兼容性结论。
 
 ## 运行时解析的完整条件
 

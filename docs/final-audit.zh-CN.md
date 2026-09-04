@@ -339,3 +339,150 @@ SHA-256 已覆盖标准已知向量和跨分块一致性。没有修改 `dxgi.rs
 EldenRingWindowedHDR.dll SHA-256: 8CF58FD3A57CC89924EB4C044AA473B3A09A0D33B2D3B82BC6FD1B6314D1C023
 EldenRingWindowedHDR-1.0.0.zip SHA-256: 1B820B9B3C13BDFA8BDC8E1AB7EE916D7DAAABB194A687E7865D482BFD46F489
 ```
+
+## 1.0.1 的 8 bpc 输出兼容与活动输出复核（已完成两组）
+
+审计日期：2026-09-03；实机复核：2026-09-04
+
+一台 AMD 测试机的 1.0.0 日志形成了同机对照：Windows HDR/PQ 开启但活动输出为 8 bpc 时，
+候选只因 MOD 自身的 `BitsPerColor >= 10` 条件失败；改为 10 bpc 后，公共可用性、菜单、
+后端实际状态、PQ 提交和 SDR 恢复均成功。另一份日志确认非主 HDR 显示器同样可以通过。
+这些证据把当前故障定位为显示输出模式兼容策略，而不是已知的 AMD Hook/API 故障，但没有
+归档视觉结论，不能写成 AMD 全面验证。
+
+1.0.1 包含以下行为变化：
+
+- 游戏交换链仍必须是 `R10G10B10A2_UNORM`、至少双缓冲、窗口态 flip-model；活动输出仍
+  必须连接到桌面、报告 HDR10/PQ，并且 `CheckColorSpaceSupport(PQ)` 必须含 `PRESENT`；
+- `IDXGI_OUTPUT_DESC1.BitsPerColor` 不再参与放行判断。低于 10 bpc 时只写入一次
+  `COMPATIBILITY` 精度/色带警告；SDR 输出即使报告 `PRESENT` 支持也仍因不是 PQ 而拒绝；
+- Present 与已验证游戏后端共享 500 ms 输出查询限流，比较设备名、桌面范围、显示器句柄、
+  色彩空间和位深。变化、查询失败与恢复都会推进活动交换链 revision，使纯窗口移动和
+  Windows HDR/输出模式变化不再复用旧候选缓存；
+- Present 前若资格临时消失，只取消尚未调用的 PQ 提交、安排恢复并使缓存失效；实际
+  `SetColorSpace1` 失败和外部颜色空间所有权冲突仍会锁存，避免逐帧争夺或无界重试；
+- `scripts/collect-logs.ps1` 的人工观察模板新增主/副屏、输出位深、窗口移动等待、Windows HDR
+  热切换和明显色带字段。详细三组测试步骤见 `docs/testing.zh-CN.md`。
+
+本轮未修改 `src/game_compat.rs` 的签名、地址解析、字段语义、trampoline 或 Hook 目标。
+本地完成并通过：
+
+```text
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+cargo test --locked --target x86_64-pc-windows-msvc        45/45 passed
+cargo build --locked --release --target x86_64-pc-windows-msvc
+PowerShell scripts/*.ps1 AST parse                         passed
+```
+
+Cargo 不由当前 mise 配置管理，因此依照仓库规则使用 PATH 中的 Cargo。1.0.1 玩家包恰含 7 个
+文件；包内 DLL 与 Release 构建 DLL 哈希一致，ZIP 校验文件与复算值一致：
+
+```text
+EldenRingWindowedHDR.dll SHA-256: BC14BE2A5C46FB39EAD523F75CE70FC8D5DE3E99E276403CD9F469FDB81D94F2
+EldenRingWindowedHDR-1.0.1.zip SHA-256: E540EC78C2ECD288FEE4D08C46DFACE4E3E35641E8209045AFA5371F76018B00
+```
+
+维护者随后用真正的 1.0.1 DLL 完成两组实机测试：
+
+- `20260904-033349-v101-8bpc-hdr-output-move` 的日志 SHA-256 为
+  `03842844097ABBC650753CE6AD8AD9597FF04F1F89FFD9B1B00F9A6F22C12F47`。窗口进入
+  `\\.\DISPLAY1` 后记录 8 bpc/PQ、`eligible=true` 和一次精度警告；游戏 HDR
+  `开启→关闭→开启` 的两次 PQ 提交与一次 SDR 恢复全部成功。随后在两台 HDR 显示器间移动，
+  每次输出身份变化均推进 revision，视觉全部正常；
+- `20260904-033848-v101-mixed-output-hot-change` 的日志 SHA-256 为
+  `D65378D8FEC7B4144A1E6B7C5DF827D3D70616C42A7AFA6E963DE9C775FFA10C`。窗口从 HDR
+  显示器移到 SDR 显示器时得到 `PQ→G22/P709`、`eligible=true→false` 和成功 SDR 恢复；
+  移回后得到相反转换与成功 PQ 重提交，视觉符合预期。
+
+第二组也证明 1.0.1 的 `GetDesc1` 轮询不足以处理**同一显示器**上的 Windows HDR 开关：
+关闭主显示器 HDR 后日志约 35 秒没有记录输出环境变化，62.739 秒的 `ResizeTarget` 仍得到旧
+PQ，游戏继续输出 HDR 像素而 DWM 已转入 SDR，视觉过曝；在副显示器开启 HDR 时，旧 G22/P709
+也可继续滞留，HDR 不会自动恢复。全部颜色空间 API 调用本身成功，因此根因是系统热状态来源
+陈旧，而不是受管 `SetColorSpace1` 失败。
+
+所以 1.0.1 的 8 bpc 和 HDR/SDR 跨屏目标已经完成，但版本不能作为 Windows HDR 热切换的最终
+修复；该问题由 1.0.2 继续处理。AMD 第三组因测试者暂时无空未执行，不能据此宣布 AMD 全面
+通过。
+
+## 1.0.2 的 Windows HDR 热切换判定修复与实机验收
+
+审计日期：2026-09-04
+
+1.0.2 针对上述有效 1.0.1 日志中的唯一新增失败点修改活动输出状态来源。游戏版本解析、菜单
+可用性 Hook、内部 HDR 状态模拟、颜色空间所有权和 PQ/SDR Present 时序均未改变：
+
+- 保留 `IDXGISwapChain::GetContainingOutput` 与 `IDXGIOutput6::GetDesc1`，继续记录 GDI 设备名、
+  桌面区域、显示器句柄、原始色彩空间、位深和亮度；原始色彩空间不再作为系统 HDR 热状态；
+- 使用 `GetDisplayConfigBufferSizes` / `QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS)` 取得一致的
+  活动拓扑，以 DXGI 的 GDI 设备名唯一匹配 DisplayConfig source，再查询对应 target；
+- Windows 11 优先使用 `DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2`，只有系统明确返回
+  `ERROR_INVALID_PARAMETER` 或 `ERROR_NOT_SUPPORTED` 时才退回 v1。v2 只有在 Advanced Color
+  active、HDR supported 且 `activeColorMode=HDR` 同时成立时才放行；v1 还会拒绝
+  `wideColorEnforced`，因此 SDR 与 WCG 均拒绝；
+- 同一 GDI source 对应多个 clone target 且状态不一致、拓扑持续变化、查询失败或无法匹配时，
+  都安全拒绝窗口态 HDR。不会根据陈旧 PQ 猜测继续启用；
+- 500 ms 输出签名现在同时包含 DisplayConfig flags、active mode、编码和位深。同屏 Windows
+  HDR 变化会推进交换链 revision，让既有状态机恢复此前颜色空间或在条件恢复后重提交 PQ；
+- 仍硬性要求游戏交换链为 `R10G10B10A2_UNORM`、至少双缓冲、窗口态 flip-model、输出连接
+  桌面且 `CheckColorSpaceSupport(PQ)` 含 `PRESENT`。输出线缆低于 10 bpc 仍只产生去重质量
+  警告，不会放宽游戏交换链格式。
+
+本地完整检查结果：
+
+```text
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+cargo test --locked --target x86_64-pc-windows-msvc        49 passed; 1 ignored
+cargo build --locked --release --target x86_64-pc-windows-msvc
+PowerShell scripts/*.ps1 AST parse                         passed
+```
+
+被默认忽略的真实桌面探针另行执行并通过。当前机器返回：
+
+```text
+\\.\DISPLAY1: AdvancedColor v2, flags=0x000000D7, RGB, 8 bpc, active_mode=WCG, hdr_active=false
+\\.\DISPLAY2: AdvancedColor v2, flags=0x000000F3, RGB, 10 bpc, active_mode=HDR, hdr_active=true
+\\.\DISPLAY1: v1 comparison, flags=0x00000007, 8 bpc, WCG_enforced=true, hdr_active=false
+\\.\DISPLAY2: v1 comparison, flags=0x00000003, 10 bpc, WCG_enforced=false, hdr_active=true
+```
+
+这同时验证了 ABI 布局、GDI source 到 DisplayConfig target 的映射，以及“WCG/自动颜色管理不
+等于使用 HDR”的判断。候选单元测试还覆盖“陈旧 DXGI SDR + 当前 DisplayConfig HDR 应放行”
+和“陈旧 DXGI PQ + 当前 DisplayConfig SDR 应拒绝”。
+
+维护者随后完成 `20260904-131037-v102-windows-hdr-hot-change` 真实游戏测试。归档日志
+SHA-256 为 `BC8845FE8F421B2EB086F2B13EA5E957D5D730A450204AA6D6676973A3A79B41`；收集器
+记录实际加载的 1.0.2 DLL，目标游戏为 App Ver. 1.17／文件版本 2.7.0.0，大小
+`87,024,720` 字节，EXE SHA-256 为
+`D1A84083C6C7C7902162FF098F7D86812839AA6B3575959398857E539C488134`。运行时解析的全部
+已知 RVA、交叉验证和 Hook 均通过。
+
+该日志直接覆盖了单元测试中的两个相反陈旧状态：
+
+- `DISPLAY2` 原地关闭 Windows HDR 时，`GetDesc1` 仍报告 PQ/10 bpc，但 Advanced Color 从
+  `HDR` 变为 `WCG`；revision 推进、候选变为 false，并在下一次 SDR 帧前成功恢复 G22/P709；
+- 同屏重新开启 Windows HDR 时，Advanced Color 恢复 `HDR`，候选重新成立并成功提交 PQ；
+- 窗口移动到 `DISPLAY1` 后先因该屏为 WCG/SDR 正确恢复 SDR；随后为这个 8 bpc 输出开启
+  Windows HDR 时，`GetDesc1` 仍报告旧 G22/P709，但 Advanced Color 变为 `HDR`，候选放行、
+  预期的 8 bpc 质量警告只记录一次，PQ 提交成功。
+
+日志共记录三次成功 `enable_hdr_pq` 和两次成功 `restore_previous`；这些受管调用的 HRESULT
+全部为零，且没有兼容失败、`SAFETY`、设备移除或颜色空间所有权冲突。维护者在本轮明确反馈
+“测试完了，未发现问题”。归档中的 `observations.txt` 仍为空模板，因此视觉结论来自这次
+直接反馈，而不是对模板内容的推断。
+
+Release DLL 为 COFF x86-64、64 位 DLL，保留 ASLR、High Entropy VA、NX 和 CFG
+instrumentation，并导出 `DllMain`、`elden_ring_windowed_hdr_init` 与旧兼容 initializer。
+玩家包恰含 7 个文件，包内 DLL 与 Release 构建 DLL 哈希一致，ZIP 校验文件与复算值一致：
+
+```text
+EldenRingWindowedHDR.dll SHA-256: 86D837469BCFA88F132AC22CB84BB208A3BE8FAB5451448CAD86183D9D0DA756
+EldenRingWindowedHDR-1.0.2.zip SHA-256: C20CA8A9A08AB2BD1E85E2428EC5041EC7F6200960D75E00DBC5F439AAF7FDCE
+```
+
+当前判定是“源码、ABI、本机系统状态探针、发布包和当前 NVIDIA／App Ver. 1.17 游戏内
+Windows HDR 热切换均通过”。1.0.2 已解决这台机器上由陈旧 `GetDesc1` 导致的同屏关闭过曝和
+重新开启不恢复，也覆盖了副屏原始 DXGI 仍为 SDR 时的 HDR 启用；可以在这个明确验收范围内
+发布。该结论不等于所有显示器热切换或跨硬件通用验证：AMD 第三组、Intel、显示器断连、
+休眠恢复、HDR 期间切换独占全屏以及更广泛 Overlay/MOD 组合仍未完成。

@@ -41,7 +41,7 @@ managed SetColorSpace1 before Present ... transition=restore_previous ... succes
 六份 DLL 日志均通过目标 EXE 哈希、Hook、候选条件和 HRESULT 检查，维护者确认视觉结果全部
 符合预期。详细审计见 `final-audit.zh-CN.md`。以下矩阵保留作为复现和后续硬件回归流程。
 
-## 0.6.0/0.6.1 的持久化方案
+## 当前 `windowed_hdr` 持久化与候选方案
 
 使用：
 
@@ -63,12 +63,106 @@ mode = windowed_hdr
 - 至少 2 个缓冲；
 - `FLIP_SEQUENTIAL` 或 `FLIP_DISCARD`；
 - 真实窗口态，未进入独占全屏；
-- 输出连接到桌面、至少 10 bpc，Windows 输出色彩空间为 PQ；
+- 输出连接到桌面，Windows DisplayConfig 当前活动模式为 HDR；
 - `CheckColorSpaceSupport(PQ)` 含 `PRESENT`。
+
+1.0.0 还把输出 `BitsPerColor >= 10` 作为硬条件。一台 AMD 测试机随后证明 Windows 可以在
+活动输出为 8 bpc 时继续报告 PQ，并且旧门槛会成为唯一拒绝原因；同一电脑改为 10 bpc 后
+全部 API 状态转换成功。1.0.1 因此继续要求游戏交换链为 10 位，但把输出线缆位深降为日志
+中的质量信息：低于 10 bpc 时允许 HDR，并警告最终精度可能降低、色带可能增加。1.0.2 又以
+DisplayConfig 的 `activeColorMode=HDR` 取代可能陈旧的 `GetDesc1.ColorSpace` 作为系统热状态；
+后者仍保留为诊断信息。
 
 因此无边框与普通窗口化使用同一受保护路径。启动时配置复制观察器可能还没有看到菜单值；
 此时只有游戏后端自己的已确认“请求 HDR”位为真，才允许进入内部 HDR。用户操作菜单后，
 仍要求菜单配置与后端请求一致。
+
+## 1.0.1 的 8 bpc 与活动输出变化回归（已完成两组）
+
+维护者于 2026-09-04 使用真正的 1.0.1 DLL 完成前两组测试：
+
+- `20260904-033349-v101-8bpc-hdr-output-move`：日志 SHA-256
+  `03842844097ABBC650753CE6AD8AD9597FF04F1F89FFD9B1B00F9A6F22C12F47`。窗口进入
+  `\\.\DISPLAY1` 后记录到 8 bpc/PQ、候选 `eligible=true` 和一次精度警告；游戏 HDR
+  `开启→关闭→开启` 对应两次 PQ 提交与一次 SDR 恢复，HRESULT 全部成功。两台 HDR 显示器间
+  多次移动均推进 revision，维护者确认画面全部正常；
+- `20260904-033848-v101-mixed-output-hot-change`：日志 SHA-256
+  `D65378D8FEC7B4144A1E6B7C5DF827D3D70616C42A7AFA6E963DE9C775FFA10C`。从 HDR 显示器
+  移到 SDR 显示器时，日志得到 `PQ→G22/P709`、候选 `true→false` 和成功 SDR 恢复；移回后
+  得到 `G22/P709→PQ`、候选 `false→true` 与成功 PQ 重提交，视觉也符合预期。
+
+第二组同时暴露了一个更精确的失败：在**同一显示器**原地关闭 Windows HDR 后，约 35 秒内
+没有输出环境变化事件；即使 62.739 秒发生 `ResizeTarget`，`IDXGIOutput6::GetDesc1` 仍报告
+旧的 PQ，MOD 继续输出 HDR 像素，DWM 进入 SDR 后因此过曝。相反，在 SDR 显示器开启 Windows
+HDR 时，`GetDesc1` 又可继续报告旧的 G22/P709，MOD 因此不重新启用 HDR。所有 DXGI 调用本身
+都成功，故障不是颜色空间提交失败，而是把可滞留的 DXGI 输出描述当成了系统热状态。
+
+AMD 第三组因测试者暂时无空尚未执行；它仍是独立的跨硬件视觉验证，不影响当前 NVIDIA
+环境中的 1.0.2 热切换结论，也无需频繁催促测试者。
+
+## 1.0.2 的 Windows HDR 热切换修复（已完成）
+
+1.0.2 保留 1.0.1 的 8 bpc 放宽和 500 ms 限流，但把活动 GDI 输出映射到当前 DisplayConfig
+target，并优先读取 `DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2` 的 HDR/SDR/WCG 活动模式；
+旧 Windows 只在 v2 明确不受支持时退回 v1；v1 的 `wideColorEnforced` 会被当作 WCG 而拒绝。
+`GetDesc1` 色彩空间继续写入日志，但不再单独决定 HDR 资格。本地 ABI、状态解释、陈旧 DXGI
+对照和真实桌面探针均已通过。
+
+维护者于 2026-09-04 使用正式 1.0.2 DLL 完成了
+`20260904-131037-v102-windows-hdr-hot-change`；日志 SHA-256 为
+`BC8845FE8F421B2EB086F2B13EA5E957D5D730A450204AA6D6676973A3A79B41`。目标为已知
+App Ver. 1.17／文件版本 2.7.0.0，SHA-256
+`D1A84083C6C7C7902162FF098F7D86812839AA6B3575959398857E539C488134`。日志给出两组关键
+反例：
+
+- `\\.\DISPLAY2` 关闭 Windows HDR 后，原始 DXGI 仍保持 PQ/10 bpc，但 Advanced Color 从
+  HDR 变为 WCG、候选转为 `eligible=false`，随后成功执行 `restore_previous` 到 G22/P709；
+  重新开启后 Advanced Color 恢复 HDR，PQ 重提交成功；
+- 窗口移到 `\\.\DISPLAY1` 时正常恢复 SDR；在该 8 bpc 输出开启 Windows HDR 后，原始 DXGI
+  仍保持旧 G22/P709，但 Advanced Color 变为 HDR、候选转为 `eligible=true`，出现预期的
+  8 bpc 质量警告并成功执行 `enable_hdr_pq`。
+
+三次 PQ 提交和两次 SDR 恢复的 `HRESULT` 均为 `0x00000000`，日志没有兼容失败、`SAFETY`、
+设备移除或颜色空间所有权冲突。维护者明确反馈整个测试视觉未发现问题；归档目录中的
+`observations.txt` 模板没有填写，因此视觉结论来自本轮直接反馈，而不是该文件。
+
+以下步骤保留为后续版本复现同一回归的方法：
+
+1. 在主显示器开启 Windows“使用 HDR”，让游戏以无边框/窗口态 HDR 启动；
+2. 不移动窗口，关闭该显示器的 Windows“使用 HDR”，等待至少 3 秒；画面应恢复正常 SDR，
+   不得过曝；
+3. 重新开启“使用 HDR”，等待至少 3 秒；HDR 应自动恢复；
+4. 把窗口移到当前未使用 HDR 的副显示器，确认正常 SDR；再为副显示器开启明确的“使用 HDR”
+   开关，而不是仅开启“自动管理应用的颜色”，确认 HDR 自动恢复；
+5. 正常退出并收集为 `v102-windows-hdr-hot-change`。
+
+预期关键日志为：
+
+```text
+AdvancedColor=v2(... active_mode=2 [HDR], hdr_active=true ...)
+active output environment changed (... DXGI_color_space=12 [HDR10/PQ], AdvancedColor=... active_mode=0 [SDR], hdr_active=false ...)
+... windowed candidate check: eligible=false ...
+managed SetColorSpace1 before Present: ... transition=restore_previous ... success=true
+active output environment changed (... AdvancedColor=... active_mode=2 [HDR], hdr_active=true ...)
+managed SetColorSpace1 before Present: ... transition=enable_hdr_pq ... success=true
+```
+
+原始 `DXGI_color_space` 在上述两次变化中保持旧值也可以接受；真正应随 Windows 开关变化的是
+`AdvancedColor.active_mode` 与 `hdr_active`。若副显示器只报告 `active_mode=1 [WCG]` 且
+`HDR_user_enabled=false`，MOD 保持 SDR 是正确行为，说明 Windows 没有在该输出上真正启用 HDR。
+
+使用正式 1.0.2 DLL、默认 `mode = windowed_hdr`。收集时务必提供游戏 EXE：
+
+```powershell
+.\scripts\collect-logs.ps1 `
+  -LogPath '<实际 ModEngine3 MOD 目录>\natives\EldenRingWindowedHDR.log' `
+  -Label 'v102-windows-hdr-hot-change' `
+  -GameExePath '<实际游戏目录>\eldenring.exe'
+```
+
+脚本会先检查日志首行的 MOD 版本是否与当前 `Cargo.toml` 一致，再复制同目录 INI 并创建
+`observations.txt`；它还会把源日志路径、最后写入时间、SHA-256 和日志报告的 DLL 路径写入
+`system.txt`。
 
 ## 1.0.0 原发布候选快速复核（已完成）
 
@@ -320,12 +414,14 @@ PQ 输出及 `PRESENT` 支持。窗口尺寸与无边框不同是正常现象；
 - 无边框开启/关闭仍分别是正常 HDR/SDR；
 - HDR 开启和关闭都能跨启动准确恢复；
 - 普通窗口化能通过相同候选检查，并得到正常 HDR/SDR；
+- Windows DisplayConfig 报告活动 HDR 时，8 bpc 不再使选项灰显，并且只产生一次精度警告；
+- 输出身份或 Advanced Color 状态变化后，500 ms 低频复核能使候选安全切换并在条件恢复后重试；
 - 所有受管 `SetColorSpace1` 都成功，且没有 `SAFETY`、设备移除或崩溃；
 - 启动恢复不要求打开设置页或加载角色。
 
 出现以下任一情况就停止对应组并回传日志：
 
-- 公共可用性 Hook、候选检查或受管颜色空间切换失败；
+- 公共可用性 Hook、应当满足条件的候选检查或实际受管颜色空间调用失败；
 - HDR 仍在启动时被改回关闭；
 - 开启后发灰、过曝、黑位抬升、颜色异常、闪屏或黑屏；
 - 关闭后未完整恢复 SDR；
@@ -333,5 +429,8 @@ PQ 输出及 `PRESENT` 支持。窗口尺寸与无边框不同是正常现象；
 
 0.6.0 已通过这些测试；维护者随后还通过了 Windows HDR 关闭回退和双 HDR 显示器移动/跨屏
 的视觉测试。1.0.0 的双版本回归又通过了 Alt+Tab 以及与 UnlockTheFps 同时加载。但这些
-结果只代表当前 NVIDIA/显示器环境和明确组合；HDR/SDR 混合显示器、Windows HDR 热切换、
-休眠恢复、AMD/Intel 以及其他 Overlay/MOD 共存仍需后续验证。
+结果只代表当前 NVIDIA/显示器环境和明确组合。1.0.1 已通过本机 8 bpc 及 HDR/SDR 跨屏，
+但同屏 Windows HDR 热切换因陈旧 `GetDesc1` 失败；1.0.2 已在同一 NVIDIA／App Ver. 1.17
+环境通过双向陈旧 DXGI 状态和 8 bpc 副屏 HDR 开启复测。首轮 AMD 日志已经排除一例 AMD API
+故障，但没有完成视觉验收；休眠恢复、AMD/Intel 全面验证以及其他 Overlay/MOD 共存仍需
+后续测试。

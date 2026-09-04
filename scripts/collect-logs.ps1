@@ -12,6 +12,23 @@ param(
 $ErrorActionPreference = 'Stop'
 $RepositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $ResolvedLogPath = (Resolve-Path -LiteralPath $LogPath).Path
+$ProjectVersion = (Select-String -Path (Join-Path $RepositoryRoot 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"$').Matches.Groups[1].Value
+if ([string]::IsNullOrWhiteSpace($ProjectVersion)) {
+    throw 'Cannot read package version from Cargo.toml'
+}
+
+$FirstLogLine = Get-Content -LiteralPath $ResolvedLogPath -TotalCount 1
+if ($FirstLogLine -notmatch '^\[\s*\d+ ms\]\s+EldenRingWindowedHDR\s+([^\s]+)\s+starting from\s+(.+)$') {
+    throw "The selected file does not begin with a recognizable EldenRingWindowedHDR startup line: $ResolvedLogPath"
+}
+$LoggedModVersion = $Matches[1]
+$LoggedDllPath = $Matches[2].Trim()
+if ($LoggedModVersion -ne $ProjectVersion) {
+    throw "The selected log reports EldenRingWindowedHDR $LoggedModVersion, but this repository expects $ProjectVersion. The game likely loaded an old DLL or -LogPath points to a stale MOD directory."
+}
+
+$ResolvedLogItem = Get-Item -LiteralPath $ResolvedLogPath
+$LogHash = (Get-FileHash -LiteralPath $ResolvedLogPath -Algorithm SHA256).Hash
 $SafeLabel = ($Label.Trim() -replace '[^0-9A-Za-z._-]', '_')
 if ([string]::IsNullOrWhiteSpace($SafeLabel)) {
     throw 'Label must contain at least one safe filename character'
@@ -30,6 +47,11 @@ if (Test-Path -LiteralPath $IniPath) {
 $SystemLines = [System.Collections.Generic.List[string]]::new()
 $SystemLines.Add("Collected: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')")
 $SystemLines.Add("Label: $Label")
+$SystemLines.Add("Source log: $ResolvedLogPath")
+$SystemLines.Add("Source log last write: $($ResolvedLogItem.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss.fff zzz'))")
+$SystemLines.Add("Source log SHA-256: $LogHash")
+$SystemLines.Add("MOD version from log: $LoggedModVersion")
+$SystemLines.Add("Loaded DLL from log: $LoggedDllPath")
 $SystemLines.Add("Computer: $env:COMPUTERNAME")
 $SystemLines.Add("OS: $([System.Environment]::OSVersion.VersionString)")
 $SystemLines.Add("PowerShell: $($PSVersionTable.PSVersion)")
@@ -70,6 +92,8 @@ $SystemLines | Set-Content -LiteralPath (Join-Path $ResultRoot 'system.txt') -En
 @"
 显示器型号：
 连接方式（HDMI/DP）：
+显示器排列与主/副显示器：
+显卡控制面板报告的输出色深：
 Windows“使用 HDR”状态：
 游戏显示模式：
 启动前预期保存的 HDR 状态：
@@ -78,10 +102,12 @@ Windows“使用 HDR”状态：
 退出时的 HDR 开关状态：
 HDR 选项是否灰显/可选择：
 本次启动内执行的显示模式/HDR 切换：
+本次窗口跨显示器移动与等待时间：
+本次 Windows HDR 热切换：
 本次是否加载角色存档：
 测试场景与持续时间：
 Alt+Tab 结果：
-是否出现灰雾、过曝、黑位抬升、颜色异常、闪屏或黑屏：
+是否出现灰雾、过曝、黑位抬升、颜色异常、明显色带、闪屏或黑屏：
 OBS 是否关闭；若开启，请记录视频格式、色彩空间和游戏是否最小化：
 同时加载的 MOD / Overlay：
 其他备注：

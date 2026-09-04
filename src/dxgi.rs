@@ -6,6 +6,7 @@ use std::{
         Mutex, OnceLock,
         atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use crate::{logger::Logger, windows};
@@ -116,6 +117,7 @@ const DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709: u32 = 0;
 const DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709: u32 = 1;
 const DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020: u32 = 12;
 const DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT: u32 = 1;
+const OUTPUT_ENVIRONMENT_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 static LOGGER: OnceLock<Logger> = OnceLock::new();
 static FACTORY_SEEN: AtomicBool = AtomicBool::new(false);
@@ -168,23 +170,60 @@ mod hdr_tests {
             color_space: DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020,
             ..OutputDesc1::default()
         };
+        let hdr_active = windows::AdvancedColorState {
+            query_version: 2,
+            hdr_active: true,
+            ..windows::AdvancedColorState::default()
+        };
 
         assert!(windowed_hdr_candidate_is_eligible(
             &description,
             false,
             &output,
+            &hdr_active,
+            DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT,
+        ));
+        let mut eight_bit_output = output;
+        eight_bit_output.bits_per_color = 8;
+        assert!(windowed_hdr_candidate_is_eligible(
+            &description,
+            false,
+            &eight_bit_output,
+            &hdr_active,
+            DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT,
+        ));
+        eight_bit_output.color_space = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+        assert!(windowed_hdr_candidate_is_eligible(
+            &description,
+            false,
+            &eight_bit_output,
+            &hdr_active,
+            DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT,
+        ));
+        let hdr_inactive = windows::AdvancedColorState {
+            query_version: 2,
+            hdr_active: false,
+            ..hdr_active
+        };
+        assert!(!windowed_hdr_candidate_is_eligible(
+            &description,
+            false,
+            &output,
+            &hdr_inactive,
             DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT,
         ));
         assert!(!windowed_hdr_candidate_is_eligible(
             &description,
             true,
             &output,
+            &hdr_active,
             DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT,
         ));
         assert!(!windowed_hdr_candidate_is_eligible(
             &description,
             false,
             &output,
+            &hdr_active,
             0,
         ));
         description.buffer_desc.format = 28;
@@ -192,8 +231,51 @@ mod hdr_tests {
             &description,
             false,
             &output,
+            &hdr_active,
             DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT,
         ));
+    }
+
+    #[test]
+    fn output_monitor_detects_display_modes_and_transient_failures() {
+        let now = Instant::now();
+        let first = OutputEnvironmentSignature {
+            monitor: 1,
+            bits_per_color: 8,
+            color_space: DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020,
+            advanced_color: windows::AdvancedColorState {
+                query_version: 2,
+                hdr_active: true,
+                ..windows::AdvancedColorState::default()
+            },
+            ..OutputEnvironmentSignature::default()
+        };
+        let second = OutputEnvironmentSignature {
+            monitor: 2,
+            bits_per_color: 10,
+            ..first
+        };
+        let hdr_disabled_on_same_output = OutputEnvironmentSignature {
+            advanced_color: windows::AdvancedColorState {
+                hdr_active: false,
+                ..first.advanced_color
+            },
+            ..first
+        };
+        let mut monitor = OutputEnvironmentMonitor::default();
+
+        monitor.seed(first, now);
+        assert!(!monitor.begin_probe(now));
+        assert!(monitor.begin_probe(now + OUTPUT_ENVIRONMENT_POLL_INTERVAL));
+        assert!(!monitor.begin_probe(now + OUTPUT_ENVIRONMENT_POLL_INTERVAL));
+        assert!(!monitor.observe_success(first));
+        assert!(monitor.observe_success(hdr_disabled_on_same_output));
+        assert!(!monitor.observe_success(hdr_disabled_on_same_output));
+        assert!(monitor.observe_success(second));
+        assert!(!monitor.observe_success(second));
+        assert!(monitor.observe_failure());
+        assert!(!monitor.observe_failure());
+        assert!(monitor.observe_success(second));
     }
 
     #[test]
@@ -241,6 +323,23 @@ mod hdr_tests {
         assert_eq!(state.restore_color_space, None);
         assert!(state.failure_latched);
     }
+
+    #[test]
+    fn transient_candidate_rejection_can_be_retried() {
+        let mut state = ManagedColorSpaceState::default();
+
+        assert!(state.request(true, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709));
+        let rejected = state.begin_transition().unwrap();
+        state.cancel_enable_without_latching(rejected);
+        assert!(!state.failure_latched);
+        assert!(!state.desired_hdr);
+
+        assert!(state.request(true, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709));
+        let retried = state.begin_transition().unwrap();
+        assert!(retried.enabling_hdr);
+        state.finish_transition(retried, true);
+        assert!(!state.failure_latched);
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -260,8 +359,46 @@ struct SwapChainState {
     first_present_logged: bool,
     generation: u64,
     last_signature: Option<SwapChainSignature>,
+    output_environment: OutputEnvironmentMonitor,
+    last_reduced_precision_warning: Option<OutputEnvironmentSignature>,
     observed_color_space: u32,
     managed_color_space: ManagedColorSpaceState,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct OutputEnvironmentMonitor {
+    last_signature: Option<OutputEnvironmentSignature>,
+    probe_failed: bool,
+    next_probe_at: Option<Instant>,
+}
+
+impl OutputEnvironmentMonitor {
+    fn seed(&mut self, signature: OutputEnvironmentSignature, now: Instant) {
+        self.last_signature = Some(signature);
+        self.probe_failed = false;
+        self.next_probe_at = Some(now + OUTPUT_ENVIRONMENT_POLL_INTERVAL);
+    }
+
+    fn begin_probe(&mut self, now: Instant) -> bool {
+        if self.next_probe_at.is_some_and(|deadline| now < deadline) {
+            return false;
+        }
+        self.next_probe_at = Some(now + OUTPUT_ENVIRONMENT_POLL_INTERVAL);
+        true
+    }
+
+    fn observe_success(&mut self, signature: OutputEnvironmentSignature) -> bool {
+        let changed = self.probe_failed || self.last_signature != Some(signature);
+        self.last_signature = Some(signature);
+        self.probe_failed = false;
+        changed
+    }
+
+    fn observe_failure(&mut self) -> bool {
+        let changed = !self.probe_failed;
+        self.probe_failed = true;
+        changed
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -346,6 +483,20 @@ impl ManagedColorSpaceState {
         }
     }
 
+    fn cancel_enable_without_latching(&mut self, transition: ManagedColorSpaceTransition) {
+        self.transition_in_progress = false;
+        if transition.request_epoch == self.request_epoch && transition.enabling_hdr {
+            // Eligibility can disappear between the backend query and Present
+            // when a window moves or Windows HDR changes. This did not call
+            // SetColorSpace1, so keep the captured baseline, schedule a safe
+            // restore, and let a later eligible backend query request HDR
+            // again instead of permanently poisoning the swap chain.
+            self.desired_hdr = false;
+            self.transition_pending = true;
+            self.request_epoch = self.request_epoch.wrapping_add(1);
+        }
+    }
+
     fn reapply_after_reconfiguration(&mut self) {
         if self.restore_color_space.is_some() && !self.failure_latched {
             self.transition_pending = true;
@@ -391,6 +542,34 @@ struct SwapChainSignature {
     windowed: bool,
     swap_effect: u32,
     flags: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct OutputEnvironmentSignature {
+    device_name: [u16; 32],
+    desktop_coordinates: Rect,
+    attached_to_desktop: bool,
+    rotation: u32,
+    monitor: usize,
+    bits_per_color: u32,
+    color_space: u32,
+    advanced_color: windows::AdvancedColorState,
+}
+
+impl From<&OutputSnapshot> for OutputEnvironmentSignature {
+    fn from(output: &OutputSnapshot) -> Self {
+        let description = &output.description;
+        Self {
+            device_name: description.device_name,
+            desktop_coordinates: description.desktop_coordinates,
+            attached_to_desktop: description.attached_to_desktop != 0,
+            rotation: description.rotation,
+            monitor: description.monitor as usize,
+            bits_per_color: description.bits_per_color,
+            color_space: description.color_space,
+            advanced_color: output.advanced_color,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -492,7 +671,7 @@ struct FullscreenDesc {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Rect {
     left: i32,
     top: i32,
@@ -1167,6 +1346,7 @@ unsafe extern "system" fn present_hook(
     }) else {
         return -1;
     };
+    unsafe { poll_active_output_environment(this, "Present") };
     unsafe { apply_managed_color_space_before_present(this) };
     unsafe { note_first_present(this, "Present", sync_interval, flags) };
     unsafe { function(this, sync_interval, flags) }
@@ -1183,6 +1363,7 @@ unsafe extern "system" fn present1_hook(
     }) else {
         return -1;
     };
+    unsafe { poll_active_output_environment(this, "Present1") };
     unsafe { apply_managed_color_space_before_present(this) };
     unsafe { note_first_present(this, "Present1", sync_interval, flags) };
     unsafe { function(this, sync_interval, flags, parameters) }
@@ -1457,6 +1638,7 @@ unsafe extern "system" fn set_hdr_metadata_hook(
 struct OutputSnapshot {
     description: OutputDesc1,
     device_name: String,
+    advanced_color: windows::AdvancedColorState,
 }
 
 pub(crate) struct WindowedHdrCandidate {
@@ -1494,10 +1676,14 @@ pub(crate) unsafe fn inspect_windowed_hdr_candidate(
         &description,
         fullscreen,
         &output.description,
+        &output.advanced_color,
         pq_support,
     );
+    if eligible && output.advanced_color.bits_per_color_channel < 10 {
+        log_reduced_output_precision_once(swap_chain, &output);
+    }
     let details = format!(
-        "swap_chain={swap_chain:p}, format={} [{}], buffers={}, windowed={}, exclusive_fullscreen={}, swap_effect={} [{}], output={}, attached={}, bpc={}, output_color_space={} [{}], PQ_PRESENT_support=0x{pq_support:08X}",
+        "swap_chain={swap_chain:p}, format={} [{}], buffers={}, windowed={}, exclusive_fullscreen={}, swap_effect={} [{}], output={}, attached={}, bpc={}, DXGI_output_color_space={} [{}], {}, PQ_PRESENT_support=0x{pq_support:08X}",
         description.buffer_desc.format,
         format_name(description.buffer_desc.format),
         description.buffer_count,
@@ -1510,6 +1696,7 @@ pub(crate) unsafe fn inspect_windowed_hdr_candidate(
         output.description.bits_per_color,
         output.description.color_space,
         color_space_name(output.description.color_space),
+        advanced_color_text(output.advanced_color),
     );
     Ok(WindowedHdrCandidate { eligible, details })
 }
@@ -1518,6 +1705,7 @@ fn windowed_hdr_candidate_is_eligible(
     description: &SwapChainDesc,
     fullscreen: bool,
     output: &OutputDesc1,
+    advanced_color: &windows::AdvancedColorState,
     pq_support: u32,
 ) -> bool {
     description.buffer_desc.format == 24
@@ -1526,8 +1714,7 @@ fn windowed_hdr_candidate_is_eligible(
         && !fullscreen
         && matches!(description.swap_effect, 3 | 4)
         && output.attached_to_desktop != 0
-        && output.bits_per_color >= 10
-        && output.color_space == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
+        && advanced_color.hdr_active
         && pq_support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT != 0
 }
 
@@ -1617,13 +1804,25 @@ unsafe fn apply_managed_color_space_before_present(swap_chain: *mut c_void) {
                     set_color_space_without_observer(swap_chain, transition.target_color_space)
                 }
             }
-            Ok(candidate) => Err(format!(
-                "Present-time HDR candidate validation rejected the transition: {}",
-                candidate.details
-            )),
-            Err(error) => Err(format!(
-                "Present-time HDR candidate validation failed: {error}"
-            )),
+            Ok(candidate) => {
+                cancel_managed_hdr_enable(
+                    swap_chain,
+                    transition,
+                    format!(
+                        "Present-time HDR candidate validation rejected the transition: {}",
+                        candidate.details
+                    ),
+                );
+                return;
+            }
+            Err(error) => {
+                cancel_managed_hdr_enable(
+                    swap_chain,
+                    transition,
+                    format!("Present-time HDR candidate validation failed: {error}"),
+                );
+                return;
+            }
         }
     } else {
         unsafe { set_color_space_without_observer(swap_chain, transition.target_color_space) }
@@ -1662,6 +1861,24 @@ unsafe fn apply_managed_color_space_before_present(swap_chain: *mut c_void) {
             color_space_name(transition.target_color_space),
         )),
     }
+}
+
+fn cancel_managed_hdr_enable(
+    swap_chain: *mut c_void,
+    transition: ManagedColorSpaceTransition,
+    reason: String,
+) {
+    if let Ok(mut states) = swap_chain_states().lock() {
+        states
+            .entry(swap_chain as usize)
+            .or_default()
+            .managed_color_space
+            .cancel_enable_without_latching(transition);
+    }
+    let _ = note_active_swap_chain_reconfigured(swap_chain);
+    log(format!(
+        "managed HDR color-space transition canceled before SetColorSpace1: object={swap_chain:p}, reason={reason}; cached eligibility was invalidated and this transient rejection was not latched"
+    ));
 }
 
 unsafe fn set_color_space_without_observer(
@@ -1703,6 +1920,96 @@ fn advance_swap_chain_generation(swap_chain: *mut c_void) {
         state.managed_color_space.reapply_after_reconfiguration();
     }
     note_active_swap_chain_reconfigured(swap_chain);
+}
+
+/// Periodically checks the output selected by DXGI for the live window. A
+/// borderless/windowed move does not necessarily resize the swap chain, so the
+/// existing generation hooks alone cannot invalidate cached HDR eligibility.
+/// The 500 ms cadence keeps COM work out of the per-frame hot path while still
+/// covering monitor moves, Windows HDR changes, display-mode changes, and
+/// reconnects promptly.
+///
+/// # Safety
+///
+/// `swap_chain` must be either the live object passed to a captured
+/// `Present`/`Present1` hook or the same captured pointer read from the verified
+/// game backend. The active-object comparison prevents a secondary swap chain
+/// from invalidating the game's HDR candidate. `query_output_desc1` retains and
+/// releases every temporary COM interface within this call.
+pub(crate) unsafe fn poll_active_output_environment(swap_chain: *mut c_void, context: &str) {
+    if ACTIVE_SWAP_CHAIN.load(Ordering::Acquire) != swap_chain {
+        return;
+    }
+    if (unsafe { find_shadow_record(swap_chain, ShadowKind::SwapChain) }).is_none() {
+        return;
+    }
+
+    let now = Instant::now();
+    let should_probe = if let Ok(mut states) = swap_chain_states().lock() {
+        states
+            .entry(swap_chain as usize)
+            .or_default()
+            .output_environment
+            .begin_probe(now)
+    } else {
+        false
+    };
+    if !should_probe {
+        return;
+    }
+
+    match unsafe { query_output_desc1(swap_chain) } {
+        Ok(output) => {
+            let current = OutputEnvironmentSignature::from(&output);
+            let (changed, previous, recovered) = if let Ok(mut states) = swap_chain_states().lock()
+            {
+                let monitor = &mut states
+                    .entry(swap_chain as usize)
+                    .or_default()
+                    .output_environment;
+                let previous = monitor.last_signature;
+                let recovered = monitor.probe_failed;
+                (monitor.observe_success(current), previous, recovered)
+            } else {
+                (false, None, false)
+            };
+            if !changed || !note_active_swap_chain_reconfigured(swap_chain) {
+                return;
+            }
+
+            match previous {
+                Some(previous) if previous != current => log(format!(
+                    "active output environment changed ({context}): object={swap_chain:p}, previous=({}), current=({}); HDR candidate revision advanced",
+                    output_environment_text(previous),
+                    output_environment_text(current),
+                )),
+                _ if recovered => log(format!(
+                    "active output environment query recovered ({context}): object={swap_chain:p}, current=({}); HDR candidate revision advanced",
+                    output_environment_text(current),
+                )),
+                _ => log(format!(
+                    "active output environment initialized ({context}): object={swap_chain:p}, current=({}); HDR candidate revision advanced",
+                    output_environment_text(current),
+                )),
+            }
+        }
+        Err(error) => {
+            let changed = if let Ok(mut states) = swap_chain_states().lock() {
+                states
+                    .entry(swap_chain as usize)
+                    .or_default()
+                    .output_environment
+                    .observe_failure()
+            } else {
+                false
+            };
+            if changed && note_active_swap_chain_reconfigured(swap_chain) {
+                log(format!(
+                    "active output environment query failed ({context}): object={swap_chain:p}, error={error}; HDR candidate revision advanced and cached eligibility will be rejected until the query recovers"
+                ));
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1748,9 +2055,12 @@ fn note_active_swap_chain(swap_chain: *mut c_void) {
     }
 }
 
-fn note_active_swap_chain_reconfigured(swap_chain: *mut c_void) {
+fn note_active_swap_chain_reconfigured(swap_chain: *mut c_void) -> bool {
     if ACTIVE_SWAP_CHAIN.load(Ordering::Acquire) == swap_chain {
         ACTIVE_SWAP_CHAIN_REVISION.fetch_add(1, Ordering::AcqRel);
+        true
+    } else {
+        false
     }
 }
 
@@ -1946,23 +2256,33 @@ unsafe fn log_swap_chain_state(swap_chain: *mut c_void, source: &str, force: boo
         )),
     }
     match unsafe { query_output_desc1(swap_chain) } {
-        Ok(output) => log(format!(
-            "output state ({source}): device={}, attached={}, {} bpc, color_space={} [{}], luminance={:.3}..{:.3} nits, max_full_frame={:.3} nits, desktop=({}, {})-({}, {})",
-            output.device_name,
-            output.description.attached_to_desktop != 0,
-            output.description.bits_per_color,
-            output.description.color_space,
-            color_space_name(output.description.color_space),
-            output.description.min_luminance,
-            output.description.max_luminance,
-            output.description.max_full_frame_luminance,
-            output.description.desktop_coordinates.left,
-            output.description.desktop_coordinates.top,
-            output.description.desktop_coordinates.right,
-            output.description.desktop_coordinates.bottom
-        )),
+        Ok(output) => {
+            if let Ok(mut states) = swap_chain_states().lock() {
+                states
+                    .entry(swap_chain as usize)
+                    .or_default()
+                    .output_environment
+                    .seed(OutputEnvironmentSignature::from(&output), Instant::now());
+            }
+            log(format!(
+                "output state ({source}): device={}, attached={}, {} bpc, DXGI_color_space={} [{}], {}, luminance={:.3}..{:.3} nits, max_full_frame={:.3} nits, desktop=({}, {})-({}, {})",
+                output.device_name,
+                output.description.attached_to_desktop != 0,
+                output.description.bits_per_color,
+                output.description.color_space,
+                color_space_name(output.description.color_space),
+                advanced_color_text(output.advanced_color),
+                output.description.min_luminance,
+                output.description.max_luminance,
+                output.description.max_full_frame_luminance,
+                output.description.desktop_coordinates.left,
+                output.description.desktop_coordinates.top,
+                output.description.desktop_coordinates.right,
+                output.description.desktop_coordinates.bottom
+            ));
+        }
         Err(error) => log(format!(
-            "cannot read IDXGIOutput6::GetDesc1 after {source}: {error}"
+            "cannot read active DXGI/Windows display state after {source}: {error}"
         )),
     }
 }
@@ -2126,15 +2446,111 @@ unsafe fn query_output_desc1(swap_chain: *mut c_void) -> Result<OutputSnapshot, 
             result as u32
         ));
     }
-    let length = description
-        .device_name
+    let advanced_color = windows::query_display_advanced_color(&description.device_name)
+        .map_err(|error| format!("cannot query active Windows Advanced Color state: {error}"))?;
+    Ok(OutputSnapshot {
+        device_name: output_device_name(&description.device_name),
+        description,
+        advanced_color,
+    })
+}
+
+fn log_reduced_output_precision_once(swap_chain: *mut c_void, output: &OutputSnapshot) {
+    let signature = OutputEnvironmentSignature::from(output);
+    let should_log = if let Ok(mut states) = swap_chain_states().lock() {
+        let state = states.entry(swap_chain as usize).or_default();
+        let changed = state.last_reduced_precision_warning != Some(signature);
+        state.last_reduced_precision_warning = Some(signature);
+        changed
+    } else {
+        false
+    };
+    if should_log {
+        log(format!(
+            "COMPATIBILITY WARNING: allowing windowed HDR on output {} with an active {} bpc wire format because Windows reports active HDR composition and every DXGI presentation prerequisite passed; the game swap chain remains 10-bit, but final output precision may be reduced and color banding may be more visible",
+            output.device_name, output.advanced_color.bits_per_color_channel,
+        ));
+    }
+}
+
+fn output_environment_text(signature: OutputEnvironmentSignature) -> String {
+    format!(
+        "device={}, monitor=0x{:X}, attached={}, rotation={}, bpc={}, DXGI_color_space={} [{}], {}, desktop=({}, {})-({}, {})",
+        output_device_name(&signature.device_name),
+        signature.monitor,
+        signature.attached_to_desktop,
+        signature.rotation,
+        signature.bits_per_color,
+        signature.color_space,
+        color_space_name(signature.color_space),
+        advanced_color_text(signature.advanced_color),
+        signature.desktop_coordinates.left,
+        signature.desktop_coordinates.top,
+        signature.desktop_coordinates.right,
+        signature.desktop_coordinates.bottom,
+    )
+}
+
+fn advanced_color_text(state: windows::AdvancedColorState) -> String {
+    if state.query_version == 2 {
+        format!(
+            "AdvancedColor=v2(flags=0x{:08X}, active_mode={} [{}], hdr_active={}, HDR_supported={}, HDR_user_enabled={}, policy_limited={}, bpc={}, encoding={} [{}])",
+            state.flags,
+            state.active_color_mode.unwrap_or(u32::MAX),
+            state
+                .active_color_mode
+                .map(advanced_color_mode_name)
+                .unwrap_or("unknown"),
+            state.hdr_active,
+            state.flags & (1 << 4) != 0,
+            state.flags & (1 << 5) != 0,
+            state.flags & (1 << 3) != 0,
+            state.bits_per_color_channel,
+            state.color_encoding,
+            color_encoding_name(state.color_encoding),
+        )
+    } else {
+        format!(
+            "AdvancedColor=v1(flags=0x{:08X}, hdr_active={}, supported={}, enabled={}, WCG_enforced={}, force_disabled={}, bpc={}, encoding={} [{}])",
+            state.flags,
+            state.hdr_active,
+            state.flags & 1 != 0,
+            state.flags & (1 << 1) != 0,
+            state.flags & (1 << 2) != 0,
+            state.flags & (1 << 3) != 0,
+            state.bits_per_color_channel,
+            state.color_encoding,
+            color_encoding_name(state.color_encoding),
+        )
+    }
+}
+
+fn advanced_color_mode_name(mode: u32) -> &'static str {
+    match mode {
+        0 => "SDR",
+        1 => "WCG",
+        2 => "HDR",
+        _ => "unknown",
+    }
+}
+
+fn color_encoding_name(encoding: u32) -> &'static str {
+    match encoding {
+        0 => "RGB",
+        1 => "YCbCr 4:4:4",
+        2 => "YCbCr 4:2:2",
+        3 => "YCbCr 4:2:0",
+        4 => "intensity",
+        _ => "unknown",
+    }
+}
+
+fn output_device_name(device_name: &[u16; 32]) -> String {
+    let length = device_name
         .iter()
         .position(|value| *value == 0)
-        .unwrap_or(description.device_name.len());
-    Ok(OutputSnapshot {
-        device_name: String::from_utf16_lossy(&description.device_name[..length]),
-        description,
-    })
+        .unwrap_or(device_name.len());
+    String::from_utf16_lossy(&device_name[..length])
 }
 
 unsafe fn release_com_object(object: *mut c_void) {

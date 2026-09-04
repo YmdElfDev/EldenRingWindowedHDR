@@ -1,5 +1,6 @@
 use std::{
     ffi::{OsString, c_void},
+    mem,
     os::windows::ffi::OsStringExt,
     path::PathBuf,
     ptr,
@@ -23,6 +24,191 @@ const MEM_COMMIT: u32 = 0x1000;
 const MEM_RESERVE: u32 = 0x2000;
 const GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT: u32 = 0x0000_0002;
 const GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS: u32 = 0x0000_0004;
+const QDC_ONLY_ACTIVE_PATHS: u32 = 0x0000_0002;
+const ERROR_SUCCESS: i32 = 0;
+const ERROR_NOT_SUPPORTED: i32 = 50;
+const ERROR_INVALID_PARAMETER: i32 = 87;
+const ERROR_INSUFFICIENT_BUFFER: i32 = 122;
+const DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME: u32 = 1;
+const DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO: u32 = 9;
+const DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2: u32 = 15;
+const DISPLAYCONFIG_ADVANCED_COLOR_MODE_HDR: u32 = 2;
+const MAX_DISPLAY_PATHS: u32 = 128;
+const MAX_DISPLAY_MODES: u32 = 512;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AdvancedColorState {
+    pub query_version: u8,
+    pub flags: u32,
+    pub color_encoding: u32,
+    pub bits_per_color_channel: u32,
+    pub active_color_mode: Option<u32>,
+    pub hdr_active: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Luid {
+    low_part: u32,
+    high_part: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+struct DisplayConfigRational {
+    numerator: u32,
+    denominator: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+struct DisplayConfig2dRegion {
+    cx: u32,
+    cy: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+struct PointL {
+    x: i32,
+    y: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+struct RectL {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+struct DisplayConfigVideoSignalInfo {
+    pixel_rate: u64,
+    h_sync_freq: DisplayConfigRational,
+    v_sync_freq: DisplayConfigRational,
+    active_size: DisplayConfig2dRegion,
+    total_size: DisplayConfig2dRegion,
+    additional_signal_info: u32,
+    scan_line_ordering: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+struct DisplayConfigTargetMode {
+    target_video_signal_info: DisplayConfigVideoSignalInfo,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+struct DisplayConfigSourceMode {
+    width: u32,
+    height: u32,
+    pixel_format: u32,
+    position: PointL,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+struct DisplayConfigDesktopImageInfo {
+    path_source_size: PointL,
+    desktop_image_region: RectL,
+    desktop_image_clip: RectL,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+union DisplayConfigModeUnion {
+    target_mode: DisplayConfigTargetMode,
+    source_mode: DisplayConfigSourceMode,
+    desktop_image_info: DisplayConfigDesktopImageInfo,
+}
+
+impl Default for DisplayConfigModeUnion {
+    fn default() -> Self {
+        Self {
+            target_mode: DisplayConfigTargetMode::default(),
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct DisplayConfigModeInfo {
+    info_type: u32,
+    id: u32,
+    adapter_id: Luid,
+    mode: DisplayConfigModeUnion,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+struct DisplayConfigPathSourceInfo {
+    adapter_id: Luid,
+    id: u32,
+    mode_info_idx: u32,
+    status_flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+struct DisplayConfigPathTargetInfo {
+    adapter_id: Luid,
+    id: u32,
+    mode_info_idx: u32,
+    output_technology: u32,
+    rotation: u32,
+    scaling: u32,
+    refresh_rate: DisplayConfigRational,
+    scan_line_ordering: u32,
+    target_available: i32,
+    status_flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+struct DisplayConfigPathInfo {
+    source_info: DisplayConfigPathSourceInfo,
+    target_info: DisplayConfigPathTargetInfo,
+    flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+struct DisplayConfigDeviceInfoHeader {
+    kind: u32,
+    size: u32,
+    adapter_id: Luid,
+    id: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+struct DisplayConfigSourceDeviceName {
+    header: DisplayConfigDeviceInfoHeader,
+    view_gdi_device_name: [u16; 32],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+struct DisplayConfigAdvancedColorInfo {
+    header: DisplayConfigDeviceInfoHeader,
+    flags: u32,
+    color_encoding: u32,
+    bits_per_color_channel: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+struct DisplayConfigAdvancedColorInfo2 {
+    header: DisplayConfigDeviceInfoHeader,
+    flags: u32,
+    color_encoding: u32,
+    bits_per_color_channel: u32,
+    active_color_mode: u32,
+}
 
 #[repr(C)]
 struct MemoryBasicInformation {
@@ -75,6 +261,243 @@ unsafe extern "system" {
         information: *mut MemoryBasicInformation,
         length: usize,
     ) -> usize;
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn GetDisplayConfigBufferSizes(
+        flags: u32,
+        number_of_paths: *mut u32,
+        number_of_modes: *mut u32,
+    ) -> i32;
+    fn QueryDisplayConfig(
+        flags: u32,
+        number_of_paths: *mut u32,
+        paths: *mut DisplayConfigPathInfo,
+        number_of_modes: *mut u32,
+        modes: *mut DisplayConfigModeInfo,
+        current_topology_id: *mut u32,
+    ) -> i32;
+    fn DisplayConfigGetDeviceInfo(request: *mut DisplayConfigDeviceInfoHeader) -> i32;
+}
+
+pub fn query_display_advanced_color(
+    gdi_device_name: &[u16; 32],
+) -> Result<AdvancedColorState, String> {
+    if wide_name_units(gdi_device_name).is_empty() {
+        return Err("DXGI output has an empty GDI device name".to_owned());
+    }
+
+    let paths = active_display_paths()?;
+    let mut matching_state: Option<AdvancedColorState> = None;
+    let mut matching_paths = 0usize;
+    let mut source_name_failures = 0usize;
+
+    for path in paths {
+        let mut source_name = DisplayConfigSourceDeviceName {
+            header: DisplayConfigDeviceInfoHeader {
+                kind: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                size: mem::size_of::<DisplayConfigSourceDeviceName>() as u32,
+                adapter_id: path.source_info.adapter_id,
+                id: path.source_info.id,
+            },
+            ..DisplayConfigSourceDeviceName::default()
+        };
+        // The packet begins with the documented header and remains live and
+        // writable for the duration of this synchronous User32 call.
+        let source_request = (&mut source_name as *mut DisplayConfigSourceDeviceName)
+            .cast::<DisplayConfigDeviceInfoHeader>();
+        let source_result = unsafe { DisplayConfigGetDeviceInfo(source_request) };
+        if source_result != ERROR_SUCCESS {
+            source_name_failures += 1;
+            continue;
+        }
+        if !wide_device_names_equal(&source_name.view_gdi_device_name, gdi_device_name) {
+            continue;
+        }
+
+        matching_paths += 1;
+        let state = query_target_advanced_color(path.target_info.adapter_id, path.target_info.id)?;
+        if let Some(previous) = matching_state
+            && previous != state
+        {
+            return Err(format!(
+                "GDI output {} maps to multiple active DisplayConfig targets with different Advanced Color states",
+                wide_name_text(gdi_device_name),
+            ));
+        }
+        matching_state = Some(state);
+    }
+
+    matching_state.ok_or_else(|| {
+        format!(
+            "no active DisplayConfig target matched GDI output {} (matching paths={matching_paths}, source-name query failures={source_name_failures})",
+            wide_name_text(gdi_device_name),
+        )
+    })
+}
+
+fn active_display_paths() -> Result<Vec<DisplayConfigPathInfo>, String> {
+    for _ in 0..4 {
+        let mut path_count = 0u32;
+        let mut mode_count = 0u32;
+        // These pointers refer to initialized scalar storage and User32 only
+        // writes the two documented element counts.
+        let size_result = unsafe {
+            GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut path_count, &mut mode_count)
+        };
+        if size_result != ERROR_SUCCESS {
+            return Err(format!(
+                "GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS) failed with Win32 error {size_result}"
+            ));
+        }
+        if path_count == 0
+            || path_count > MAX_DISPLAY_PATHS
+            || mode_count == 0
+            || mode_count > MAX_DISPLAY_MODES
+        {
+            return Err(format!(
+                "DisplayConfig returned implausible buffer counts: paths={path_count}, modes={mode_count}"
+            ));
+        }
+
+        let mut paths = vec![DisplayConfigPathInfo::default(); path_count as usize];
+        let mut modes = vec![DisplayConfigModeInfo::default(); mode_count as usize];
+        let mut returned_path_count = path_count;
+        let mut returned_mode_count = mode_count;
+        // Both vectors use exact repr(C) layouts verified against wingdi.h,
+        // and remain allocated while User32 fills at most the supplied counts.
+        let query_result = unsafe {
+            QueryDisplayConfig(
+                QDC_ONLY_ACTIVE_PATHS,
+                &mut returned_path_count,
+                paths.as_mut_ptr(),
+                &mut returned_mode_count,
+                modes.as_mut_ptr(),
+                ptr::null_mut(),
+            )
+        };
+        if query_result == ERROR_INSUFFICIENT_BUFFER {
+            continue;
+        }
+        if query_result != ERROR_SUCCESS {
+            return Err(format!(
+                "QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS) failed with Win32 error {query_result}"
+            ));
+        }
+        if returned_path_count > path_count || returned_mode_count > mode_count {
+            return Err("QueryDisplayConfig returned more entries than allocated".to_owned());
+        }
+        paths.truncate(returned_path_count as usize);
+        return Ok(paths);
+    }
+
+    Err(
+        "display topology changed repeatedly while QueryDisplayConfig was taking a snapshot"
+            .to_owned(),
+    )
+}
+
+fn query_target_advanced_color(
+    adapter_id: Luid,
+    target_id: u32,
+) -> Result<AdvancedColorState, String> {
+    let mut info2 = DisplayConfigAdvancedColorInfo2 {
+        header: DisplayConfigDeviceInfoHeader {
+            kind: DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2,
+            size: mem::size_of::<DisplayConfigAdvancedColorInfo2>() as u32,
+            adapter_id,
+            id: target_id,
+        },
+        ..DisplayConfigAdvancedColorInfo2::default()
+    };
+    // The packet is an exact repr(C) mirror of the Windows 11 structure and
+    // begins with the header expected by DisplayConfigGetDeviceInfo.
+    let info2_request = (&mut info2 as *mut DisplayConfigAdvancedColorInfo2)
+        .cast::<DisplayConfigDeviceInfoHeader>();
+    let info2_result = unsafe { DisplayConfigGetDeviceInfo(info2_request) };
+    if info2_result == ERROR_SUCCESS {
+        return Ok(advanced_color_state_from_v2(&info2));
+    }
+    if !matches!(info2_result, ERROR_INVALID_PARAMETER | ERROR_NOT_SUPPORTED) {
+        return Err(format!(
+            "DisplayConfigGetDeviceInfo(ADVANCED_COLOR_INFO_2) failed with Win32 error {info2_result}"
+        ));
+    }
+
+    let mut info = DisplayConfigAdvancedColorInfo {
+        header: DisplayConfigDeviceInfoHeader {
+            kind: DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
+            size: mem::size_of::<DisplayConfigAdvancedColorInfo>() as u32,
+            adapter_id,
+            id: target_id,
+        },
+        ..DisplayConfigAdvancedColorInfo::default()
+    };
+    // Older supported Windows releases accept the v1 packet with the same
+    // stable header and synchronously fill the trailing scalar fields.
+    let info_request =
+        (&mut info as *mut DisplayConfigAdvancedColorInfo).cast::<DisplayConfigDeviceInfoHeader>();
+    let info_result = unsafe { DisplayConfigGetDeviceInfo(info_request) };
+    if info_result != ERROR_SUCCESS {
+        return Err(format!(
+            "DisplayConfigGetDeviceInfo(ADVANCED_COLOR_INFO_2) failed with Win32 error {info2_result}; v1 fallback failed with Win32 error {info_result}"
+        ));
+    }
+    Ok(advanced_color_state_from_v1(&info))
+}
+
+fn advanced_color_state_from_v2(info: &DisplayConfigAdvancedColorInfo2) -> AdvancedColorState {
+    let advanced_color_active = info.flags & (1 << 1) != 0;
+    let hdr_supported = info.flags & (1 << 4) != 0;
+    AdvancedColorState {
+        query_version: 2,
+        flags: info.flags,
+        color_encoding: info.color_encoding,
+        bits_per_color_channel: info.bits_per_color_channel,
+        active_color_mode: Some(info.active_color_mode),
+        hdr_active: advanced_color_active
+            && hdr_supported
+            && info.active_color_mode == DISPLAYCONFIG_ADVANCED_COLOR_MODE_HDR,
+    }
+}
+
+fn advanced_color_state_from_v1(info: &DisplayConfigAdvancedColorInfo) -> AdvancedColorState {
+    let advanced_color_supported = info.flags & 1 != 0;
+    let advanced_color_enabled = info.flags & (1 << 1) != 0;
+    let wide_color_enforced = info.flags & (1 << 2) != 0;
+    let advanced_color_force_disabled = info.flags & (1 << 3) != 0;
+    AdvancedColorState {
+        query_version: 1,
+        flags: info.flags,
+        color_encoding: info.color_encoding,
+        bits_per_color_channel: info.bits_per_color_channel,
+        active_color_mode: None,
+        // The v1 packet uses one enable bit for the Advanced Color umbrella.
+        // Windows 11 can also use it for SDR/WCG auto color management, which
+        // sets wideColorEnforced. Reject that state so the fallback never
+        // labels WCG composition as HDR.
+        hdr_active: advanced_color_supported
+            && advanced_color_enabled
+            && !wide_color_enforced
+            && !advanced_color_force_disabled,
+    }
+}
+
+fn wide_device_names_equal(left: &[u16; 32], right: &[u16; 32]) -> bool {
+    wide_name_text(left).eq_ignore_ascii_case(&wide_name_text(right))
+}
+
+fn wide_name_units(value: &[u16; 32]) -> &[u16] {
+    let length = value
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(value.len());
+    &value[..length]
+}
+
+fn wide_name_text(value: &[u16; 32]) -> String {
+    String::from_utf16_lossy(wide_name_units(value))
 }
 
 pub unsafe fn disable_thread_notifications(module: Module) {
@@ -428,4 +851,133 @@ pub unsafe fn compare_exchange_pointer(
     Ok(atomic
         .compare_exchange(expected, replacement, Ordering::AcqRel, Ordering::Acquire)
         .is_ok())
+}
+
+#[cfg(test)]
+mod display_config_tests {
+    use super::*;
+
+    #[test]
+    fn display_config_ffi_layouts_match_windows_sdk() {
+        assert_eq!(mem::size_of::<Luid>(), 8);
+        assert_eq!(mem::size_of::<DisplayConfigVideoSignalInfo>(), 48);
+        assert_eq!(mem::size_of::<DisplayConfigModeInfo>(), 64);
+        assert_eq!(mem::size_of::<DisplayConfigPathSourceInfo>(), 20);
+        assert_eq!(mem::size_of::<DisplayConfigPathTargetInfo>(), 48);
+        assert_eq!(mem::size_of::<DisplayConfigPathInfo>(), 72);
+        assert_eq!(mem::size_of::<DisplayConfigDeviceInfoHeader>(), 20);
+        assert_eq!(mem::size_of::<DisplayConfigSourceDeviceName>(), 84);
+        assert_eq!(mem::size_of::<DisplayConfigAdvancedColorInfo>(), 32);
+        assert_eq!(mem::size_of::<DisplayConfigAdvancedColorInfo2>(), 36);
+    }
+
+    #[test]
+    fn advanced_color_v2_requires_active_hdr_mode() {
+        let mut info = DisplayConfigAdvancedColorInfo2 {
+            flags: (1 << 1) | (1 << 4) | (1 << 5),
+            active_color_mode: DISPLAYCONFIG_ADVANCED_COLOR_MODE_HDR,
+            bits_per_color_channel: 10,
+            ..DisplayConfigAdvancedColorInfo2::default()
+        };
+        assert!(advanced_color_state_from_v2(&info).hdr_active);
+
+        info.active_color_mode = 0;
+        assert!(!advanced_color_state_from_v2(&info).hdr_active);
+        info.active_color_mode = DISPLAYCONFIG_ADVANCED_COLOR_MODE_HDR;
+        info.flags &= !(1 << 1);
+        assert!(!advanced_color_state_from_v2(&info).hdr_active);
+    }
+
+    #[test]
+    fn advanced_color_v1_rejects_disabled_wcg_or_force_disabled_state() {
+        let mut info = DisplayConfigAdvancedColorInfo {
+            flags: 1 | (1 << 1),
+            bits_per_color_channel: 8,
+            ..DisplayConfigAdvancedColorInfo::default()
+        };
+        assert!(advanced_color_state_from_v1(&info).hdr_active);
+
+        info.flags |= 1 << 3;
+        assert!(!advanced_color_state_from_v1(&info).hdr_active);
+        info.flags = 1 | (1 << 1) | (1 << 2);
+        assert!(!advanced_color_state_from_v1(&info).hdr_active);
+        info.flags = 1;
+        assert!(!advanced_color_state_from_v1(&info).hdr_active);
+    }
+
+    #[test]
+    fn gdi_device_name_comparison_is_case_insensitive_and_null_terminated() {
+        let mut upper = [0u16; 32];
+        let mut lower = [0u16; 32];
+        for (destination, source) in upper.iter_mut().zip(r"\\.\DISPLAY2".encode_utf16()) {
+            *destination = source;
+        }
+        for (destination, source) in lower.iter_mut().zip(r"\\.\display2".encode_utf16()) {
+            *destination = source;
+        }
+        assert!(wide_device_names_equal(&upper, &lower));
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop with an active display"]
+    fn live_display_config_probe_for_maintainers() {
+        let mut states = Vec::new();
+        for index in 1..=16 {
+            let text = format!(r"\\.\DISPLAY{index}");
+            let mut device_name = [0u16; 32];
+            for (destination, source) in device_name.iter_mut().zip(text.encode_utf16()) {
+                *destination = source;
+            }
+            if let Ok(state) = query_display_advanced_color(&device_name) {
+                states.push((text, state));
+            }
+        }
+        for (device, state) in &states {
+            eprintln!("{device}: {state:?}");
+        }
+
+        for path in active_display_paths().expect("active DisplayConfig paths") {
+            let mut source_name = DisplayConfigSourceDeviceName {
+                header: DisplayConfigDeviceInfoHeader {
+                    kind: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                    size: mem::size_of::<DisplayConfigSourceDeviceName>() as u32,
+                    adapter_id: path.source_info.adapter_id,
+                    id: path.source_info.id,
+                },
+                ..DisplayConfigSourceDeviceName::default()
+            };
+            let source_result = unsafe {
+                DisplayConfigGetDeviceInfo(
+                    (&mut source_name as *mut DisplayConfigSourceDeviceName)
+                        .cast::<DisplayConfigDeviceInfoHeader>(),
+                )
+            };
+            if source_result != ERROR_SUCCESS {
+                continue;
+            }
+            let mut info = DisplayConfigAdvancedColorInfo {
+                header: DisplayConfigDeviceInfoHeader {
+                    kind: DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
+                    size: mem::size_of::<DisplayConfigAdvancedColorInfo>() as u32,
+                    adapter_id: path.target_info.adapter_id,
+                    id: path.target_info.id,
+                },
+                ..DisplayConfigAdvancedColorInfo::default()
+            };
+            let info_result = unsafe {
+                DisplayConfigGetDeviceInfo(
+                    (&mut info as *mut DisplayConfigAdvancedColorInfo)
+                        .cast::<DisplayConfigDeviceInfoHeader>(),
+                )
+            };
+            if info_result == ERROR_SUCCESS {
+                eprintln!(
+                    "{} v1 comparison: {:?}",
+                    wide_name_text(&source_name.view_gdi_device_name),
+                    advanced_color_state_from_v1(&info),
+                );
+            }
+        }
+        assert!(!states.is_empty(), "no active GDI display could be queried");
+    }
 }

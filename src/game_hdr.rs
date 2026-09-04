@@ -535,6 +535,11 @@ unsafe extern "system" fn hdr_backend_actual_query_hook(
     let capability_flags = unsafe { *backend.add(HDR_BACKEND_CAPABILITY_FLAGS_OFFSET) };
     let swap_chain = unsafe { *backend.cast::<*mut c_void>() };
     dxgi::note_game_backend_swap_chain(swap_chain);
+    // The backend pointer is the exact object used by the candidate check.
+    // Polling here shares the same 500 ms limiter as Present and covers DXGI
+    // implementations whose queried interface pointer differs from the one
+    // used to call Present.
+    unsafe { dxgi::poll_active_output_environment(swap_chain, "HDR backend") };
     let backend_requested_hdr = disabled == 0;
     let live_hdr = LIVE_HDR_SETTING.load(Ordering::Acquire);
     let experiment = HDR_BACKEND_EXPERIMENT_ENABLED.load(Ordering::Acquire);

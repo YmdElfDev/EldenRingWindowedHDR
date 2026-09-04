@@ -1,9 +1,11 @@
 # 《艾尔登法环》窗口态原生 HDR 可行性分析
 
-分析日期：2026-08-31  
+分析日期：2026-09-04
 实机目标：App Ver. 1.16.2 / `eldenring.exe` 2.6.2.0 与 App Ver. 1.17 / `eldenring.exe` 2.7.0.0
 阶段：0.6.0 已在首台 NVIDIA 实机通过无边框/普通窗口化 HDR、SDR 恢复与开关持久化；
-0.6.1 完成最终审计补丁；1.0.0 已完成双版本动态解析器实机验收
+0.6.1 完成最终审计补丁；1.0.0 已完成双版本动态解析器实机验收；1.0.1 的 8 bpc 与跨屏恢复
+已通过 NVIDIA 实机，但同屏 Windows HDR 热切换暴露陈旧 DXGI 输出描述；1.0.2 已改用
+DisplayConfig Advanced Color 热状态，并通过当前 NVIDIA／App Ver. 1.17 真实游戏复测
 
 ## 结论
 
@@ -41,6 +43,15 @@ SDR。因此当前 NVIDIA/显示器环境下的核心无边框 HDR 路径已经�
 1.16.2 与 1.17 上真实执行了动态解析器：两版的唯一目标、Hook、窗口态 HDR/SDR 与启动
 持久化均通过，所有受管颜色空间调用成功，视觉观察正常。
 
+2026-09-03 的首轮 AMD 诊断又形成一个受控对照：同一台电脑在 Windows 输出为 8 bpc、
+`RGB_FULL_G2084_NONE_P2020` 时，1.0.0 的候选只因 MOD 自身的 `BitsPerColor >= 10` 条件
+失败；切换到 10 bpc 后，公共可用性、内部实际状态、PQ 提交和 SDR 恢复全部在日志中成功。
+另一份日志确认 HDR 显示器不必是主显示器，关键是游戏窗口当前所属输出的实际状态。这排除
+了当前故障为 AMD 专用 API/Hook 失败，但该轮未留下明确视觉结论，不能外推为 AMD 全面
+兼容。维护者把已启用的 10 位 PQ 游戏窗口移到 8 bpc HDR 副屏后肉眼未见明显异常，但旧版
+没有在纯窗口移动时推进候选 revision，因此这只能证明 DWM 能继续合成该交换链，不能替代
+“直接在 8 bpc 输出上启用”的测试。
+
 ## 2026-08-30 实现进度
 
 已完成 Rust `cdylib`。0.1.0 至 0.6.1 的开发包默认使用 `observe`，该模式不改变 DXGI、AGS
@@ -60,8 +71,8 @@ DXGI 的真实全屏状态，也不主动提交 PQ 色彩空间。0.4.0 实测�
 0.5.0 新增 `emulate_hdr_and_set_pq`。它继承全部前置检查，先让后端查询把实际状态交给绘制
 系统，再把 PQ 请求安排到对应 HDR 帧的 `Present` 前；执行时会重新验证交换链、输出和
 `PRESENT` 支持。关闭时则在对应 SDR 帧 `Present` 前恢复进入实验前最后观察到的颜色空间。
-失败按交换链锁存，不逐帧重试；若外部 `SetColorSpace1` 与状态机冲突，则放弃颜色空间
-所有权。`20260830-215204-v050-borderless-hdr-pq-sync` 已在首台 NVIDIA 实机验证：开启
+实际 `SetColorSpace1` 失败按交换链锁存，不逐帧重试；若外部 `SetColorSpace1` 与状态机冲突，
+则放弃颜色空间所有权。`20260830-215204-v050-borderless-hdr-pq-sync` 已在首台 NVIDIA 实机验证：开启
 与恢复的 HRESULT 均成功，视觉结果分别为正常 HDR 与正常 SDR。
 
 0.6.0 新增 `windowed_hdr`。它不解析或修改 `.sl2/.co2`，而是在严格窗口态 DXGI 候选检查
@@ -85,6 +96,43 @@ DXGI 的真实全屏状态，也不主动提交 PQ 色彩空间。0.4.0 实测�
 干预。ModEngine3 配置使用提前加载与显式 initializer；每次启动的日志写在 DLL 同目录，
 具体兼容性证据见 `docs/version-compatibility.zh-CN.md`，测试矩阵见
 `docs/testing.zh-CN.md`。
+
+1.0.1 保持 `R10G10B10A2_UNORM` 游戏交换链、窗口态 flip-model、输出连接状态和
+`CheckColorSpaceSupport(PRESENT)` 等硬条件，但不再把输出
+`IDXGI_OUTPUT_DESC1.BitsPerColor >= 10` 当成资格条件。该字段描述当前显示线缆格式；低于
+10 bpc 时记录一次兼容性/精度警告，说明最终量化精度较低且可能更容易出现色带。Present Hook
+每 500 ms 至多执行一次 `GetContainingOutput` / `IDXGIOutput6::GetDesc1`，在输出身份或模式变化
+时推进候选 revision。Present 前若资格恰好消失，只取消尚未执行的 PQ 提交、安排安全恢复并
+允许条件恢复后重试；只有真正调用 `SetColorSpace1` 失败或外部 Hook 争夺颜色空间时才锁存失败。
+
+2026-09-04 的两组有效 1.0.1 回归明确划定了这条路径的边界：
+
+- `20260904-033349-v101-8bpc-hdr-output-move` 在 8 bpc/PQ 输出得到
+  `eligible=true`、精度警告、两次成功 PQ 和一次成功 SDR 恢复；多次 HDR 显示器移动均推进
+  revision，维护者确认视觉全部正常；
+- `20260904-033848-v101-mixed-output-hot-change` 在 HDR/SDR 显示器间移动时得到
+  `PQ→G22→PQ`、候选 `true→false→true`、成功 SDR 恢复和 PQ 重提交，视觉也符合预期；
+- 但同一 HDR 显示器原地关闭 Windows HDR 后，`GetDesc1` 在至少 35 秒内仍报告旧 PQ，导致
+  HDR 像素交给 SDR DWM 后过曝；在 SDR 显示器开启 HDR 时也可继续报告旧 G22，使 HDR 不会
+  重新启用。期间 `ResizeTarget` 和全部 HRESULT 均正常，因而根因是输出描述滞留，而非状态机
+  或 `SetColorSpace1` 失败。
+
+1.0.2 将活动 GDI 输出映射到 `QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS)` 返回的 target，优先
+查询 Windows 11 的 `DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2`，以
+`advancedColorActive + highDynamicRangeSupported + activeColorMode=HDR` 判定当前 HDR；v2 仅在
+系统明确返回“不支持/参数无效”时退回旧版 `DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO`，且
+v1 的 `wideColorEnforced` 状态会被拒绝，避免把 Windows 11 的 SDR/WCG 自动颜色管理当成
+HDR。DXGI
+色彩空间继续记录用于诊断，但不再是唯一热状态。无法唯一匹配活动 target 或查询失败时安全
+拒绝 HDR 并恢复 SDR。当前本机真实桌面探针能区分 `DISPLAY1` 的 8 bpc/WCG 与 `DISPLAY2`
+的 10 bpc/HDR；强制 v1 对照也分别返回 `flags=0x7, hdr_active=false` 与
+`flags=0x3, hdr_active=true`。49 个普通单元测试、Clippy 和 ABI 布局检查通过。
+
+`20260904-131037-v102-windows-hdr-hot-change` 随后在当前 NVIDIA／App Ver. 1.17 环境完成
+真实游戏回归。`DISPLAY2` 关闭 Windows HDR 后，原始 DXGI 仍滞留在 PQ，但 DisplayConfig
+变为 WCG，候选立即拒绝并成功恢复 G22/P709；重新开启后成功重提交 PQ。窗口移到 8 bpc 的
+`DISPLAY1` 并为该屏开启 Windows HDR 时，原始 DXGI 又滞留在 SDR，但 DisplayConfig 变为
+HDR，候选仍正确放行并成功提交 PQ。所有受管颜色空间调用成功，维护者确认视觉未发现问题。
 
 ## 2026-08-30 首轮实测结果
 
@@ -192,8 +240,8 @@ SDR `Present` 前恢复进入实验前记录的色彩空间。用户的画面判
 - **已确认：**0.4.0 的发灰原因就是 HDR/PQ 内容缺少窗口化 PQ 色彩空间标签；
 - **已确认：**关闭路径能恢复正常 SDR，未观察到颜色空间残留；
 - **尚未确认：**该次人工观察模板未填写 Alt+Tab 结果，不能据此宣称 Alt+Tab 已验证；
-- **后续进展：**0.6.0 已验证启动持久化和普通窗口化；显示器/Windows HDR 热切换及其他
-  硬件仍待扩展。
+- **后续进展：**0.6.0 已验证启动持久化和普通窗口化；1.0.1/1.0.2 又验证显示器迁移与
+  Windows HDR 热切换；其他硬件仍待扩展。
 
 ## 2026-08-31 第六轮实测、持久化与普通窗口化
 
@@ -376,7 +424,7 @@ HDR 开关。结合真实 UI 调用次数与菜单构造顺序，现已确认它
 0.6.0 在完整 EXE 哈希通过后校验该函数 14 字节入口；当前版本则先以多段签名唯一解析，再
 动态校验入口和 Cookie 目标。入口含 RIP-relative 安全 cookie 读取，不能直接复制到任意地址，
 因此实现使用专用 trampoline：把 cookie 地址改写为绝对
-加载，再跳回原函数。原生结果仍透传；只有 `windowed_hdr` 且活动交换链通过 10 位窗口态严格
+加载，再跳回原函数。原生结果仍透传；只有 `windowed_hdr` 且活动交换链通过 10 位格式窗口态严格
 候选检查时，原生 false 才变为 true。全屏原生 true 不改变。这样菜单和初始化使用同一个
 有效资格结果，同时由游戏继续拥有 `.sl2/.co2` 中的持久数据。0.6.0 第六轮实测已确认
 HDR=true 和 HDR=false 在无边框下均能跨启动保留，普通窗口化 HDR=true 也能在打开设置页
@@ -404,7 +452,7 @@ HDR=true 和 HDR=false 在无边框下均能跨启动保留，普通窗口化 HD
 
 0.4.0 在 `FUN_141E9F4D0` 的已验证 14 字节入口安装 inline observer。默认和
 `unlock_hdr_menu` 模式完整返回原值；`emulate_hdr_fullscreen_state` 只有在实时配置和后端
-均请求 HDR、原值为 `false`，并且具体 DXGI 对象通过 10 位无边框 flip-model、PQ 输出及
+均请求 HDR、原值为 `false`，并且具体 DXGI 对象通过 10 位格式窗口态 flip-model、PQ 输出及
 `CheckColorSpaceSupport(PRESENT)` 检查时，才把**此内部结果**改为 `true`。它不 Hook 或
 伪造全局 `IDXGISwapChain::GetFullscreenState`，因此窗口管理、Alt+Tab 与其他游戏逻辑仍能
 看到真实无边框状态。
@@ -414,9 +462,12 @@ HDR=true 和 HDR=false 在无边框下均能跨启动保留，普通窗口化 HD
 交换链/输出，并执行一次受管 `SetColorSpace1`。这样内部实际状态先由 `FUN_1419E7780` 写入
 `+0x13C`，颜色空间标签再和即将提交的帧对齐。进入实验前最后观察到的颜色空间被保存为
 恢复目标；Resize 或全屏
-状态变化会标记重应用，失败则锁存并停止重新启用。0.5.0 实机日志和画面已共同验证该基本
-时序；第六轮实测又验证了无边框/普通窗口化启动恢复和一次普通窗口尺寸重配置。显示器
-变化、Windows HDR 热切换、休眠恢复及 HDR 开启期间切换独占全屏仍待验证。
+状态变化会标记重应用，实际颜色空间调用失败则锁存并停止重新启用。1.0.1 对尚未调用
+`SetColorSpace1` 的临时候选拒绝不再锁存。0.5.0 实机日志和画面已共同验证该基本时序；
+第六轮实测又验证了无边框/普通窗口化启动恢复和一次普通窗口尺寸重配置。1.0.1 已实测验证
+HDR/SDR 显示器迁移，却证明同屏 Windows HDR 热切换时 DXGI 输出描述会滞留；1.0.2 改用
+DisplayConfig Advanced Color 后已在当前 NVIDIA／1.17 环境通过同屏开关和副屏开启 HDR
+回归。休眠恢复及 HDR 开启期间切换独占全屏仍待验证。
 
 ### AMD AGS HDR 路径
 
@@ -454,8 +505,8 @@ Mode_DolbyVision = 3
 
 ### 尚未确认的事项
 
-- Windows HDR 热切换、休眠恢复和设备重建后的稳定性；
-- 两台显示器 HDR 状态不一致时的跨屏/移动，以及显示器断连；
+- DisplayConfig 长时间低频复核、休眠恢复和设备重建后的稳定性；
+- 显示器断连；两台显示器 HDR 状态不一致时的跨屏/移动已在当前 NVIDIA 环境通过一次；
 - AMD、Intel 以及其他 NVIDIA 驱动/显示器组合；
 - ReShade、RTSS、Steam/NVIDIA Overlay 和其他 DXGI Hook 的共存；OBS P010/PQ 与
   UnlockTheFps 已有一次明确双版本组合通过，但不能外推到其他配置；
@@ -529,11 +580,13 @@ DXGI/AGS HDR API。0.3.0 已进一步采集正确谓词、配置 setter 与无�
 1. **已完成：**使用 `windowed_hdr` 在活动交换链上验证公共 HDR 可用性覆盖；
 2. **已完成：**保持游戏自己的持久化数据为唯一事实来源，不解析或修改 `.sl2/.co2`；
 3. **已完成：**无边框 HDR=true 与 false 均能跨启动恢复，且无需打开设置页或加载角色；
-4. **已完成：**普通窗口化满足 10 位、flip-model、PQ 输出和 `PRESENT` 支持；
+4. **已完成：**普通窗口化交换链满足 10 位格式、flip-model、活动 HDR 和 `PRESENT` 支持；
 5. **已完成：**两种窗口态使用同一内部实际状态 + Present 同步 PQ/恢复状态机；
-6. 扩展 Resize、HDR/SDR 混合显示器、Windows HDR 热切换、休眠恢复和 Overlay 共存；
-7. 仅在 AMD 上、且游戏切换基线确有需要时复现 `agsSetDisplayMode(mode = 2)`；
-8. 只在基线确实使用时复现 HDR10 metadata。
+6. **已完成（当前 NVIDIA／1.17）：**1.0.1 的 HDR/SDR 显示器迁移和 1.0.2 的同屏 Windows
+   HDR 双向热切换均已通过；
+7. 继续扩展休眠恢复、显示器断连和 Overlay 共存；
+8. 仅在 AMD 上、且游戏切换基线确有需要时复现 `agsSetDisplayMode(mode = 2)`；
+9. 只在基线确实使用时复现 HDR10 metadata。
 
 0.1.0 已证明“内部仍为 SDR 时过早设置 PQ”会产生异常；0.5.0 已证明当前严格时序正确。
 0.6.0 不改变这一安全边界，只把同一候选判断前移到公共可用性层，以防游戏在窗口态把已
@@ -553,7 +606,8 @@ DXGI/AGS HDR API。0.3.0 已进一步采集正确谓词、配置 setter 与无�
 | 启动时已保存 HDR 仍被清零 | 高 | 当前 NVIDIA 实测已通过；候选尚不可用时仍安全失败并保留完整日志，不直接改存档。 |
 | 重复维护 MOD 与游戏两份 HDR 状态 | 中高 | 0.6.0 不创建 MOD 布尔值，以游戏自身序列化状态为唯一来源。 |
 | Overlay/MOD 重复改写 DXGI 虚表 | 高 | 使用对象级影子表、链式调用和 QI/Release 生命周期。 |
-| Alt+Tab、Resize、显示器切换后失效 | 中高 | 1.0.0 回归中的 Alt+Tab 与 Resize 已通过；双 HDR 显示器移动已通过视觉测试，但输出能力变化不一定触发 revision，其他场景仍需实测。 |
+| Alt+Tab、Resize、显示器切换后失效 | 中高 | 1.0.0 的 Alt+Tab/Resize、1.0.1 的 HDR/SDR 跨屏和 1.0.2 的 Windows HDR 热切换已在当前 NVIDIA 环境通过；休眠和断连仍待测。 |
+| 8 bpc HDR 输出被错误拒绝或质量不足 | 中 | 1.0.1 保持 10 位游戏交换链与 HDR/PRESENT 硬条件，输出位深只记录去重警告；本机开关和跨屏正常，渐变色带仍需长期观察。 |
 | AMD AGS 与现代 DXGI 状态冲突 | 中高 | 只复现游戏自己的 AMD 时序；其他厂商不调用 AGS。 |
 | Windows HDR 未开启 | 中 | 不擅自改全局设置，给出明确日志并回退。 |
 | 游戏更新与 Arxan 影响签名 | 高 | 已知哈希交叉核对、可执行节唯一扫描、调用关系与 RTTI/虚表验证；歧义时安全失败。 |
@@ -575,6 +629,11 @@ DXGI/AGS HDR API。0.3.0 已进一步采集正确谓词、配置 setter 与无�
 | 普通窗口化 | `windowed_hdr` | 已验证相同候选、正常 HDR/SDR 和跨启动持久化 |
 | 普通窗口化，双 HDR 显示器 | `windowed_hdr` | 已通过跨屏显示和快捷键移动的操作/视觉测试；无新增日志 |
 | 任意窗口态，Windows HDR 关闭 | `windowed_hdr` | 已确认选项保持不可选择，不强制 PQ；无新增日志 |
+| AMD，10 bpc PQ 输出 | 1.0.0 `windowed_hdr` | API 日志确认菜单、内部状态、PQ 与 SDR 恢复成功；未记录视觉结论 |
+| AMD，8 bpc HDR 输出 | 1.0.2 `windowed_hdr` | 旧版唯一拒绝条件已修正；AMD 视觉复测仍待执行 |
+| HDR/SDR 或 10/8 bpc 输出间纯窗口移动 | 1.0.1 `windowed_hdr` | 当前 NVIDIA 实机通过，受管 SDR/PQ 转换全部成功 |
+| Windows HDR 同屏热切换 | 1.0.1 `windowed_hdr` | 已确认 `GetDesc1` 滞留导致关闭时过曝、开启时不恢复 |
+| Windows HDR 同屏热切换 | 1.0.2 `windowed_hdr` | 当前 NVIDIA／1.17 实机通过；陈旧 DXGI PQ/SDR 两个方向均正确处理 |
 
 每次测试记录：
 
@@ -586,8 +645,9 @@ DXGI/AGS HDR API。0.3.0 已进一步采集正确谓词、配置 setter 与无�
 - Alt+Tab、分辨率切换、窗口移到另一显示器、休眠恢复、HDR 热切换结果；
 - 视觉上是否出现灰雾、黑位抬升、高光裁切、过饱和或重复色调映射。
 
-当前首发证据只覆盖 NVIDIA。扩大兼容性结论前至少还应在 AMD 上验证一次；静态分析无法
-替代这一步。
+当前完整视觉证据只覆盖 NVIDIA，其中 8 bpc HDR/SDR、混合显示器迁移和 Windows HDR
+热切换已通过；一台 AMD 电脑已有 API 日志对照，但还缺少 1.0.2 的 8 bpc HDR/SDR 视觉确认。
+宣布 AMD 或跨硬件视觉兼容前仍必须完成该最小复测；静态分析和成功 HRESULT 不能替代它。
 
 ## 继续或终止的判定
 
@@ -600,8 +660,9 @@ DXGI/AGS HDR API。0.3.0 已进一步采集正确谓词、配置 setter 与无�
 - **已满足（当前 NVIDIA 环境）：**视觉结果没有发灰、黑位抬升、异常饱和或重复色调映射；
 - **已满足（当前 NVIDIA 环境）：**HDR 开启与关闭能在无边框下跨启动准确恢复；
 - **已满足（当前 NVIDIA 环境）：**普通窗口化通过同一候选检查并得到正常 HDR/SDR；
-- **部分满足：**正常退出、已测 Resize、Windows HDR 关闭回退和双 HDR 显示器移动成立；
-  1.0.0 限定组合中的 Alt+Tab 也成立，HDR/SDR 混合显示器及系统 HDR 热切换仍需扩展验证。
+- **部分满足：**正常退出、已测 Resize、Windows HDR 启动关闭回退、双 HDR 及 HDR/SDR
+  显示器移动、1.0.2 Windows HDR 同屏热切换均成立；1.0.0 限定组合中的 Alt+Tab 也成立。
+  休眠恢复、断连和更广泛 Hook 共存仍待验证。
 
 若只能让菜单可点，却无法得到 10 位交换链或正确 PQ 输出，应停止该路线，不发布“伪 HDR”
 补丁。若必须重写大量 D3D12 资源、PSO 或最终色调映射着色器，项目仍可能实现，但工作量和
@@ -611,13 +672,16 @@ DXGI/AGS HDR API。0.3.0 已进一步采集正确谓词、配置 setter 与无�
 
 - 平台可行性：高。Windows 明确支持 DWM 合成的窗口化 HDR。
 - 游戏静态可行性：中高。原生 PQ/AGS 路径和 HDR 菜单门控传递链已有机器码证据。
-- 交换链前提：高。NVIDIA 首轮实测已确认无边框同样是 10 位 flip-model。
+- 交换链前提：高。NVIDIA 首轮实测及 AMD 日志均确认窗口态游戏交换链是 10 位 flip-model；
+  输出线缆位深是另一层状态。
 - 简单 UI 解锁可行性：只适合作为诊断，不能单独作为成品方案。
-- Rust + ModEngine3 DLL 方案：高。0.1.0 至 1.0.0 已真实加载并逐层验证；当前 NVIDIA
-  环境已在 1.16.2 与 1.17 得到正常无边框/普通窗口化 HDR、正常 SDR 恢复和跨启动持久化。
+- Rust + ModEngine3 DLL 方案：高。0.1.0 至 1.0.2 已真实加载并逐层验证；当前 NVIDIA
+  环境已在 1.16.2 与 1.17 得到正常无边框/普通窗口化 HDR、正常 SDR 恢复和跨启动持久化，
+  并在 1.17 通过 Windows HDR 热切换。
 - 最终成品成功把握：高但仍有条件。核心路径、游戏自身持久化和两种窗口态已经成立；当前
-  关键问题是更广泛的异常恢复和兼容矩阵。1.0.0 的公开说明必须限定为当前 NVIDIA 环境
-  已验证；跨 GPU、驱动和 Overlay 验证完成前不能称为跨硬件通用方案。
+  关键问题是更广泛的异常恢复和兼容矩阵。公开说明必须区分“当前 NVIDIA 环境完整视觉
+  验证”和“单台 AMD 的 API 日志证据”；跨 GPU、驱动和 Overlay 验证完成前不能称为跨硬件
+  通用方案。
 
 ## 主要资料
 

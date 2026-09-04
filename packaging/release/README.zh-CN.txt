@@ -1,4 +1,4 @@
-Elden Ring Native Windowed HDR 1.0.0
+Elden Ring Native Windowed HDR 1.0.2
 =====================================
 
 本 MOD 的作用
@@ -52,6 +52,11 @@ HDR 渲染链。它不是 ReShade 预设、后处理滤镜或 Auto HDR，而是�
 保持不可选择。这是预期的安全行为。MOD 不会、也不可能让 SDR 显示器凭空产生真正 HDR
 效果。
 
+游戏交换链仍使用 10 位 HDR10 格式。如果 Windows 将当前 HDR 显示输出报告为 8 bpc，
+1.0.2 仍会在其他 HDR 条件全部满足时允许使用，并在日志中写入 COMPATIBILITY 警告。
+这种模式不等于错误的 SDR/HDR 色彩空间组合，但最终输出精度较低，渐变色带可能更明显；
+显示器和连接方式允许时，仍推荐在显卡设置中选择 10 bpc。
+
 卸载
 ----
 
@@ -62,8 +67,13 @@ HDR 渲染链。它不是 ReShade 预设、后处理滤镜或 Auto HDR，而是�
 --------
 
 - 确认显示游戏画面的显示器已在 Windows 中开启 HDR；
+- v2 日志中的 AdvancedColor active_mode=2 [HDR], hdr_active=true 才表示当前输出真正使用
+  Windows HDR；active_mode=1 [WCG] 只是广色域/自动颜色管理，不等同于“使用 HDR”。旧版
+  v1 回退同样要求 hdr_active=true，并会拒绝 WCG_enforced=true；
 - 检查日志中的 COMPATIBILITY 行；若出现 COMPATIBILITY FAILURE，说明当前游戏版本或其他
   MOD 改动了关键代码，本 MOD 不会启用窗口态 HDR；
+- 单独的“COMPATIBILITY WARNING: allowing windowed HDR ... 8 bpc”是输出精度提示，不是
+  兼容性失败；
 - 保持 EldenRingWindowedHDR.dll 与 EldenRingWindowedHDR.ini 同在 natives 文件夹中；
 - 如果同时使用会修改 DXGI 色彩空间或全屏状态的 MOD，可先暂时停用它们；
 - 反馈问题时请附上 natives/EldenRingWindowedHDR.log。该日志每次启动都会被覆盖，请在
@@ -73,10 +83,14 @@ HDR 渲染链。它不是 ReShade 预设、后处理滤镜或 Auto HDR，而是�
 ----------
 
 当前 NVIDIA 测试环境已在以上两个游戏版本确认 HDR/SDR 开关、状态跨启动恢复和普通
-窗口化；最终跨版本回归还通过了 Alt+Tab 以及与 UnlockTheFps 同时加载。Windows HDR 关闭
-回退、在两台均已开启 HDR 的显示器之间移动窗口和跨屏显示则在 1.17 上额外通过。AMD、
-Intel、其他驱动/显示器、HDR/SDR 混合显示器、Windows HDR 运行时热切换、休眠恢复以及
-更多 Overlay/MOD 组合仍未完成全面验证。
+窗口化；最终跨版本回归还通过了 Alt+Tab 以及与 UnlockTheFps 同时加载。Windows HDR 启动
+关闭回退、两台 HDR 显示器移动、8 bpc HDR/SDR 开关以及 HDR/SDR 显示器间移动也已通过。
+1.0.1 同时发现同一显示器运行中切换 Windows HDR 时，旧 DXGI 状态可能滞留；1.0.2 已改用
+Windows DisplayConfig 当前活动模式，并在当前 NVIDIA／1.17 实机通过 Windows HDR 开关的
+双向陈旧 DXGI 状态以及 8 bpc 副屏开启 HDR 回归。AMD、Intel、其他驱动/显示器、休眠恢复
+以及更多 Overlay/MOD 组合仍未完成全面视觉验证。一台 AMD 电脑的诊断
+日志已确认其 1.0.0 灰显来自旧版 10 bpc 输出门槛，而不是已知的 AMD API 失败；这仍不能
+代表所有 AMD 硬件。
 
 日志标记为“unknown executable accepted”的未来版本，在完成静态复核和对应实机回归前
 只能视为实验性结构兼容。

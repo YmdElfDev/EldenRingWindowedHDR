@@ -19,6 +19,10 @@ It is not a ReShade preset, color filter, or Auto HDR effect. The game's own HDR
 
 [b]Important:[/b] This mod does not create HDR capabilities that your monitor or Windows installation does not have. If Windows HDR is disabled, or if the active display does not meet the required HDR conditions, the in-game HDR option will remain unavailable. That is expected behavior.
 
+Windows 11 automatic color management / WCG is not the same as [b]Use HDR[/b]. Version 1.0.2 distinguishes the current HDR, WCG, and SDR modes instead of treating every Advanced Color mode as HDR.
+
+The game still renders through a 10-bit HDR10 swap chain. Version 1.0.2 also accepts an active 8-bpc display wire mode when Windows reports that the display is actively using HDR and every other DXGI requirement passes. The log will show a precision warning in this case. HDR remains functional, but 10 bpc is recommended when available because an 8-bpc output can make gradient banding more visible.
+
 [size=4][b]Installation[/b][/size]
 
 [list=1]
@@ -39,7 +43,9 @@ The included configuration already enables the normal release mode. No manual IN
 [*]If an HDR requirement is missing, the mod safely leaves HDR unavailable instead of forcing an invalid color space.
 [*]HDR/SDR toggling, saved-state restoration, and ordinary windowed mode have been verified on both listed game builds on the current NVIDIA test system. The final cross-version runs also passed Alt+Tab and coexistence with UnlockTheFps.
 [*]Windows HDR unavailable fallback and movement between two HDR-enabled displays were additionally verified on App Ver. 1.17.
-[*]AMD, Intel, other hardware/display combinations, Windows HDR hot changes, sleep/resume, and broad Overlay/MOD combinations are not yet fully verified.
+[*]The 1.0.1 regression passed 8-bpc HDR/SDR toggling and movement between HDR and SDR displays on that NVIDIA system. It also exposed stale DXGI state during same-display Windows HDR changes. The 1.0.2 real-game regression passed Windows HDR off/on with stale raw DXGI state in both directions, including HDR activation after moving to an 8-bpc secondary display.
+[*]Diagnostic logs from one AMD system identified its 1.0.0 failure as the old 10-bpc output gate rather than a known AMD API failure. This is useful evidence, but it is not universal AMD visual validation.
+[*]AMD, Intel, other hardware/display combinations, sleep/resume, display disconnection, and broad Overlay/MOD combinations are not yet fully visually verified.
 [/list]
 
 Both listed game builds passed the same binary-level resolver and real-game HDR regression. A future game update may continue to work when all relevant structures are unchanged. Unknown builds are clearly marked in the log; any ambiguous or changed target falls back to native game behavior instead of forcing old addresses. An unknown build remains experimental until it receives its own static review and real-game regression.
