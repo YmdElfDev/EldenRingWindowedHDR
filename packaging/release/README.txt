@@ -1,4 +1,4 @@
-Elden Ring Native Windowed HDR 1.0.2
+Elden Ring Native Windowed HDR 1.0.3
 =====================================
 
 WHAT THIS MOD DOES
@@ -46,6 +46,17 @@ INSTALLATION AND USE
 3. In Windows Settings, enable HDR for the HDR-capable display.
 4. In Elden Ring, select Borderless Windowed or Windowed display mode.
 5. Open the game's HDR settings page and enable High Dynamic Range Rendering.
+
+When merging this mod into another .me3 profile, keep BOTH settings in its
+native DLL entry (the DLL path must point to this version):
+
+    load_early = true
+    initializer = { function = "elden_ring_windowed_hdr_init" }
+
+Late loading has a guarded recovery path in 1.0.3, but is not a replacement
+for these settings. Initialization success alone does not prove that the
+game's swap chain has been captured. Check LOADING / LATE CAPTURE log lines.
+This new recovery path still needs real-game regression testing.
 
 The included INI already uses the normal release setting:
 

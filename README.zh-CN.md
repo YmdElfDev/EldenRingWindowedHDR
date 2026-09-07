@@ -34,6 +34,15 @@
 
 ## 当前能做什么
 
+1.0.3 针对“Hook 初始化成功，但未捕获交换链”的加载时序问题，把被动 DXGI/AGS 观测提前到
+哈希与签名解析之前，并允许从已验证后端的活体交换链限次补捕获。补捕获不会把未知的历史
+色彩空间假定为 SDR；必须先确认 Present 和安全 SDR 基线，才允许进入原有 HDR 状态机。
+仍应同时保留 `load_early = true` 与显式 `elden_ring_windowed_hdr_init` initializer。
+2026-09-07 当前 NVIDIA／1.17 的三次回归确认提前观测有效，晚加载配置也在扫描完成前
+捕获到创建过程；启动恢复、HDR/SDR 和记录到的窗口/输出切换正常，共 14 次受管提交成功，
+维护者反馈视觉无问题。三次均未触发补捕获分支，该兜底仍仅有自动化测试覆盖，不能标成
+实机通过。证据与热切换操作边界见 [测试文档](docs/testing.zh-CN.md)。
+
 - 通过 EXE 导入表捕获 `CreateDXGIFactory` / `CreateDXGIFactory1`；
 - 对 DXGI 工厂和交换链安装对象级影子虚表，并保持 Overlay 的 Hook 调用链；
 - 记录交换链创建、`GetDesc` / `GetDesc1`、`Present` / `Present1`、
@@ -126,7 +135,7 @@ mode = windowed_hdr
 - 检测到冲突的外部 `SetColorSpace1` 时放弃争夺所有权；
 - 不修改交换链格式、HDR metadata、Windows HDR、真实全屏状态或 AGS。
 
-0.6.0 至 1.0.2 不把 HDR 开关映射成 MOD 配置项，也不读写 `.sl2/.co2`。六组实测已确认游戏
+0.6.0 至 1.0.3 不把 HDR 开关映射成 MOD 配置项，也不读写 `.sl2/.co2`。六组实测已确认游戏
 自身的状态可以在公共可用性修正后恢复，因此无需增加 MOD 状态文件；直接修改存档不在
 计划内。
 
@@ -146,7 +155,7 @@ mode = windowed_hdr
 .\scripts\package.ps1 -SkipBuild
 ```
 
-生成目录、ZIP 和 SHA-256 校验文件位于 `dist\EldenRingWindowedHDR-1.0.2`。发布 DLL 位于：
+生成目录、ZIP 和 SHA-256 校验文件位于 `dist\EldenRingWindowedHDR-1.0.3`。发布 DLL 位于：
 
 ```text
 target\x86_64-pc-windows-msvc\release\EldenRingWindowedHDR.dll

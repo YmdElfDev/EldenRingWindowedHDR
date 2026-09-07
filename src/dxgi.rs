@@ -11,6 +11,8 @@ use std::{
 
 use crate::{logger::Logger, windows};
 
+mod late_capture;
+
 type HResult = i32;
 type CreateFactory = unsafe extern "system" fn(*const Guid, *mut *mut c_void) -> HResult;
 type QueryInterface =
@@ -363,6 +365,9 @@ struct SwapChainState {
     last_reduced_precision_warning: Option<OutputEnvironmentSignature>,
     observed_color_space: u32,
     managed_color_space: ManagedColorSpaceState,
+    // None means creation was observed. A late attachment has no historical
+    // color-space knowledge until its separately guarded baseline is ready.
+    late_baseline: Option<late_capture::Baseline>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1230,6 +1235,14 @@ unsafe fn capture_swap_chain(
 }
 
 unsafe fn patch_swap_chain(swap_chain: *mut c_void, entry_count: usize) -> Result<(), String> {
+    unsafe { patch_swap_chain_checked(swap_chain, entry_count, None) }
+}
+
+unsafe fn patch_swap_chain_checked(
+    swap_chain: *mut c_void,
+    entry_count: usize,
+    expected_vtable: Option<*mut *mut c_void>,
+) -> Result<(), String> {
     let mut hooks = vec![
         VtableHook {
             index: SWAP_CHAIN_QUERY_INTERFACE_INDEX,
@@ -1297,7 +1310,15 @@ unsafe fn patch_swap_chain(swap_chain: *mut c_void, entry_count: usize) -> Resul
             name: "IDXGISwapChain4::SetHDRMetaData",
         });
     }
-    unsafe { install_shadow_vtable(swap_chain, ShadowKind::SwapChain, entry_count, &hooks) }
+    unsafe {
+        install_shadow_vtable_checked(
+            swap_chain,
+            ShadowKind::SwapChain,
+            entry_count,
+            &hooks,
+            expected_vtable,
+        )
+    }
 }
 
 unsafe extern "system" fn swap_chain_release_hook(this: *mut c_void) -> u32 {
@@ -1347,6 +1368,7 @@ unsafe extern "system" fn present_hook(
         return -1;
     };
     unsafe { poll_active_output_environment(this, "Present") };
+    unsafe { late_capture::before_present(this) };
     unsafe { apply_managed_color_space_before_present(this) };
     unsafe { note_first_present(this, "Present", sync_interval, flags) };
     unsafe { function(this, sync_interval, flags) }
@@ -1364,6 +1386,7 @@ unsafe extern "system" fn present1_hook(
         return -1;
     };
     unsafe { poll_active_output_environment(this, "Present1") };
+    unsafe { late_capture::before_present(this) };
     unsafe { apply_managed_color_space_before_present(this) };
     unsafe { note_first_present(this, "Present1", sync_interval, flags) };
     unsafe { function(this, sync_interval, flags, parameters) }
@@ -1568,14 +1591,24 @@ unsafe extern "system" fn set_color_space1_hook(
 
     let result = unsafe { function(this, requested_color_space) };
     let mut conflict = false;
+    let mut baseline_changed = false;
     if result >= S_OK_MINIMUM
         && let Ok(mut states) = swap_chain_states().lock()
     {
         let state = states.entry(this as usize).or_default();
         state.observed_color_space = requested_color_space;
+        if let Some(baseline) = &mut state.late_baseline {
+            baseline_changed = baseline.observe_external(requested_color_space);
+        }
         conflict = state
             .managed_color_space
             .observe_external_set(requested_color_space);
+    }
+    if baseline_changed {
+        let _ = note_active_swap_chain_reconfigured(this);
+        log(format!(
+            "LATE CAPTURE: external color-space submission changed baseline knowledge for object={this:p}; candidate cache invalidated"
+        ));
     }
     log(format!(
         "SetColorSpace1: object={this:p}, requested={requested_color_space} [{}], forwarded unchanged, HRESULT=0x{:08X}",
@@ -1659,6 +1692,13 @@ pub(crate) struct WindowedHdrCandidate {
 pub(crate) unsafe fn inspect_windowed_hdr_candidate(
     swap_chain: *mut c_void,
 ) -> Result<WindowedHdrCandidate, String> {
+    late_capture::require_baseline_ready(swap_chain)?;
+    unsafe { inspect_windowed_hdr_capabilities(swap_chain) }
+}
+
+unsafe fn inspect_windowed_hdr_capabilities(
+    swap_chain: *mut c_void,
+) -> Result<WindowedHdrCandidate, String> {
     if swap_chain.is_null() {
         return Err("the game backend contains a null swap-chain pointer".to_owned());
     }
@@ -1735,6 +1775,9 @@ pub(crate) unsafe fn request_managed_hdr_color_space(
     swap_chain: *mut c_void,
     hdr: bool,
 ) -> Result<bool, String> {
+    if hdr {
+        late_capture::require_baseline_ready(swap_chain)?;
+    }
     if swap_chain.is_null() {
         return Err("cannot manage the color space of a null swap chain".to_owned());
     }
@@ -2041,8 +2084,26 @@ pub(crate) fn swap_chain_revision(swap_chain: *mut c_void) -> usize {
     }
 }
 
-pub(crate) fn note_game_backend_swap_chain(swap_chain: *mut c_void) {
+/// Only call inside the structurally verified backend callback while the game
+/// still owns this live swap-chain reference; never recover a cached raw pointer.
+pub(crate) unsafe fn note_game_backend_swap_chain(
+    swap_chain: *mut c_void,
+    native_actual: bool,
+    allow_recovery: bool,
+) {
     note_active_swap_chain(swap_chain);
+    if allow_recovery {
+        unsafe { late_capture::observe_backend(swap_chain, native_actual) };
+    }
+}
+
+pub(crate) fn log_capture_status(context: &str) {
+    log(format!(
+        "LOADING: capture status ({context}): factory_captured={}, swap_chain_captured={}, active_swap_chain={:p}; hook installation alone does not establish HDR readiness",
+        FACTORY_SEEN.load(Ordering::Acquire),
+        SWAP_CHAIN_SEEN.load(Ordering::Acquire),
+        ACTIVE_SWAP_CHAIN.load(Ordering::Acquire),
+    ));
 }
 
 fn note_active_swap_chain(swap_chain: *mut c_void) {
@@ -2673,11 +2734,28 @@ unsafe fn install_shadow_vtable(
     entry_count: usize,
     hooks: &[VtableHook],
 ) -> Result<(), String> {
+    unsafe { install_shadow_vtable_checked(object, kind, entry_count, hooks, None) }
+}
+
+unsafe fn install_shadow_vtable_checked(
+    object: *mut c_void,
+    kind: ShadowKind,
+    entry_count: usize,
+    hooks: &[VtableHook],
+    expected_vtable: Option<*mut *mut c_void>,
+) -> Result<(), String> {
     let lock = SHADOW_INSTALL_LOCK.get_or_init(|| Mutex::new(()));
     let _guard = lock
         .lock()
         .map_err(|_| "shadow-vtable installation lock is poisoned".to_owned())?;
     let current_vtable = unsafe { object_vtable(object)? };
+    if let Some(expected) = expected_vtable {
+        if current_vtable != expected {
+            return Err("validated COM vtable changed before late attachment; refusing to overwrite another hook".to_owned());
+        }
+        // Repeat the late-attachment boundary check under the installation lock.
+        unsafe { late_capture::validate_vtable(object, entry_count) }?;
+    }
     let existing = unsafe { find_shadow_record(object, kind) };
 
     if entry_count == 0 {
@@ -2743,6 +2821,21 @@ unsafe fn install_shadow_vtable(
     }
     unsafe { windows::protect_read_only(shadow_region, shadow_region_size) }?;
 
+    if expected_vtable.is_some() && kind == ShadowKind::SwapChain {
+        // Serialized with BOTH ordinary creation and recovery installations.
+        // Never let late attachment overwrite a concurrently captured chain's
+        // live owner state; the existing-record branches above return first.
+        let mut states = swap_chain_states()
+            .lock()
+            .map_err(|_| "swap-chain state lock is poisoned".to_owned())?;
+        states.insert(
+            object as usize,
+            SwapChainState {
+                late_baseline: Some(late_capture::Baseline::default()),
+                ..SwapChainState::default()
+            },
+        );
+    }
     let originals = Box::leak(original_entries.into_boxed_slice())
         .as_mut_ptr()
         .cast::<c_void>();
@@ -2772,11 +2865,23 @@ unsafe fn install_shadow_vtable(
         Ok(installed) => installed,
         Err(error) => {
             record_ref.active.store(false, Ordering::Release);
+            if expected_vtable.is_some()
+                && kind == ShadowKind::SwapChain
+                && let Ok(mut states) = swap_chain_states().lock()
+            {
+                states.remove(&(object as usize));
+            }
             return Err(error);
         }
     };
     if !installed {
         record_ref.active.store(false, Ordering::Release);
+        if expected_vtable.is_some()
+            && kind == ShadowKind::SwapChain
+            && let Ok(mut states) = swap_chain_states().lock()
+        {
+            states.remove(&(object as usize));
+        }
         return Err(format!(
             "{kind:?} object vtable changed while installing its shadow; leaving the winner in control"
         ));

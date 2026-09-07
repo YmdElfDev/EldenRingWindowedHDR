@@ -1,4 +1,4 @@
-Elden Ring Native Windowed HDR 1.0.2
+Elden Ring Native Windowed HDR 1.0.3
 =====================================
 
 本 MOD 的作用
@@ -42,6 +42,16 @@ HDR 渲染链。它不是 ReShade 预设、后处理滤镜或 Auto HDR，而是�
 3. 在 Windows 设置中，为支持 HDR 的显示器开启 HDR。
 4. 在游戏中选择“无边框窗口化”或普通“窗口化”。
 5. 打开游戏的 HDR 设置页，开启“高动态范围成像”。
+
+如果合并到其他 .me3 配置，请在该 DLL 的 native 配置项中同时保留以下两项，并确保
+DLL 路径指向本次版本：
+
+    load_early = true
+    initializer = { function = "elden_ring_windowed_hdr_init" }
+
+1.0.3 新增了带安全检查的晚加载恢复，但它不能替代以上推荐加载设置。“初始化成功”
+也不代表已捕获游戏交换链；可查看日志中的 LOADING / LATE CAPTURE 行。
+本次新增恢复路径仍待真实游戏回归。
 
 发布包附带的 INI 已使用正常功能模式：
 

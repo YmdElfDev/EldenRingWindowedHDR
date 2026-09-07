@@ -14,7 +14,10 @@ use std::{
     ffi::c_void,
     panic::{AssertUnwindSafe, catch_unwind},
     path::Path,
-    sync::atomic::{AtomicPtr, AtomicU8, Ordering},
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, AtomicPtr, AtomicU8, Ordering},
+    },
     time::Instant,
 };
 
@@ -28,6 +31,8 @@ const INITIALIZER_WAIT_TIMEOUT_MS: u32 = 15_000;
 // 0 = not started, 1 = running, 2 = succeeded, 3 = failed.
 static INIT_STATE: AtomicU8 = AtomicU8::new(0);
 static DLL_MODULE: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static INITIALIZER_CALLED: AtomicBool = AtomicBool::new(false);
+static INITIALIZATION_LOGGER: OnceLock<Logger> = OnceLock::new();
 
 #[unsafe(no_mangle)]
 /// Windows loader entry point.
@@ -49,8 +54,17 @@ pub unsafe extern "system" fn DllMain(module: Module, reason: u32, _reserved: *m
 /// ModEngine3 initializer. Waiting here ensures the import hooks are installed before game main.
 #[unsafe(no_mangle)]
 pub extern "C" fn elden_ring_windowed_hdr_init() -> bool {
+    INITIALIZER_CALLED.store(true, Ordering::Release);
     start_initialization();
-    wait_for_initialization()
+    let started = Instant::now();
+    let result = wait_for_initialization();
+    if let Some(logger) = INITIALIZATION_LOGGER.get() {
+        logger.line(format!(
+            "LOADING: explicit initializer returned {result} after waiting {} ms; initialization_state={} (2=completed, 3=failed, 1=still running/timeout)",
+            started.elapsed().as_millis(), INIT_STATE.load(Ordering::Acquire),
+        ));
+    }
+    result
 }
 
 /// Compatibility alias for pre-1.0 development profiles.
@@ -109,6 +123,7 @@ fn initialize() -> Result<(), String> {
         env!("CARGO_PKG_VERSION"),
         dll_path.display()
     ));
+    let _ = INITIALIZATION_LOGGER.set(logger.clone());
 
     let exe_path = unsafe { windows::module_path(std::ptr::null_mut()) }?;
     if !is_elden_ring(&exe_path) {
@@ -120,6 +135,18 @@ fn initialize() -> Result<(), String> {
         return Err(message);
     }
     logger.line(format!("target executable: {}", exe_path.display()));
+    // These hooks only observe DXGI/AGS. Install them before disk hashing and
+    // structural scanning, while all internal HDR behavior is still disabled.
+    // A failed resolver must never arm HDR just because observation started early.
+    let installed = unsafe { dxgi::install(&logger) }.inspect_err(|error| {
+        logger.line(format!(
+            "LOADING: early DXGI/AGS observer installation failed: {error}"
+        ));
+    })?;
+    logger.line(format!(
+        "LOADING: passive DXGI/AGS import hooks installed before executable hashing and target resolution; explicit_initializer_called={}; dxgi_factory_imports={}, amd_ags_imports={}",
+        INITIALIZER_CALLED.load(Ordering::Acquire), installed.dxgi_factory_imports, installed.amd_ags_imports,
+    ));
     let metadata = std::fs::metadata(&exe_path)
         .map_err(|error| format!("cannot read target executable metadata: {error}"))?;
     logger.line(format!("target executable size: {} bytes", metadata.len()));
@@ -174,7 +201,6 @@ fn initialize() -> Result<(), String> {
         }
     };
 
-    let installed = unsafe { dxgi::install(&logger) }?;
     let hdr_menu_gate_hooked = if let Some(targets) = game_targets.as_ref() {
         match unsafe {
             game_hdr::install_menu_gate(
@@ -277,6 +303,10 @@ fn initialize() -> Result<(), String> {
     }
     if installed.amd_ags_imports == 0 {
         logger.line("AMD AGS display-mode import was not hooked; this is expected only when that import is absent or renamed");
+    }
+    dxgi::log_capture_status("initialization complete");
+    if !INITIALIZER_CALLED.load(Ordering::Acquire) {
+        logger.line("LOADING WARNING: no explicit initializer call observed by this checkpoint; DLL loading alone does not wait for the worker. Keep load_early=true and initializer={function=\"elden_ring_windowed_hdr_init\"} in the ME3 native entry; validated late capture is only a fallback");
     }
     if game_targets.is_some() {
         logger.line("initialization completed successfully");
