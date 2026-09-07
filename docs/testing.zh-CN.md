@@ -1,5 +1,79 @@
 # 实机测试与日志收集
 
+## 本轮：1.0.3 加载健壮性回归（提前观测已通过，兜底未触发）
+
+2026-09-07 维护者完成以下三次启动并反馈视觉未发现问题。日志、归档配置和 ME3 加载器
+日志的哈希均已核对；全部 14 次受管 PQ/SDR 提交成功。后两次确实未使用 early/initializer，
+但分别在 14/12 ms 已捕获工厂、663/577 ms 捕获交换链，早于目标扫描结束；因此本轮通过
+的是**提前观测与正常创建捕获路径**，不是尚未触发的 `LATE CAPTURE` 兜底。
+
+| 已归档测试 | 结果 |
+| --- | --- |
+| `20260907-003353-v103-early-toggle` | 推荐加载设置、菜单开关、2 次 PQ／1 次 SDR 恢复成功。 |
+| `20260907-003553-v103-late-toggle` | 无两项加载设置，启动恢复早于菜单，2 次 PQ／1 次 SDR 恢复成功。 |
+| `20260907-003916-v103-late-reload-windowed` | 启动恢复、普通窗口化重建缓冲、双屏移动、系统 HDR 状态识别正常，5 次 PQ／3 次 SDR 恢复成功。 |
+
+第三次主屏系统 HDR 关闭期间，游戏 HDR 配置在 48286 ms 被写为关闭；系统重开后，
+游戏设置于 61334 ms 重新开启才提交 PQ。该段不单独证明“全程保持游戏 HDR 开启的同屏
+自动恢复”；副屏关闭 HDR 后移回 HDR 主屏则有保留请求下的自动恢复证据。
+`observations.txt` 仍为空模板，视觉结论来自维护者本轮反馈，不声称拥有逐项观察记录。
+
+详细核对见 [可行性分析](feasibility-analysis.zh-CN.md)。无需重复已通过的三次测试，也不必
+立即请 AMD 测试者重复。以下步骤保留供后续复现；日常使用请还原 early + initializer。
+
+### 准备与收集
+
+1. 完全退出游戏。使用当前工作树 `dist/EldenRingWindowedHDR-1.0.3.zip` 中的 DLL 和 INI，
+   `mode = windowed_hdr`；将测试用 `.me3` 的 DLL 路径指向 **1.0.3**。仅替换 initializer
+   名称而继续指向旧 DLL，不会加载本次改进。保持离线，不改游戏 EXE 或存档。
+2. 复制一份自己的启动配置用于测试，保留其他 MOD 的现有设置；每次仅改变 HDR MOD
+   那一项的两个加载设置。不要对其他 MOD 全局删除 initializer。
+3. Windows HDR 开启，先用此前已验证的无边框模式。每次退出后，**先收集，再改配置或
+   启动下一次游戏**。DLL 日志每次启动覆盖，不必手动删除。填写 `observations.txt`。
+
+在当前工作树执行以下命令；路径变量请改为本次实际加载路径，标签依次使用表中的值：
+
+```powershell
+$TestDllLog = '实际的1.0.3目录\natives\EldenRingWindowedHDR.log'
+$TestProfile = '实际使用的测试启动配置.me3'
+$TestGameExe = '实际启动的游戏目录\eldenring.exe'
+.\scripts\collect-logs.ps1 -LogPath $TestDllLog -Label 'v103-early-toggle' -GameExePath $TestGameExe -ProfilePath $TestProfile
+# 如果已知本次 ModEngine3 日志路径，可另加 -LoaderLogPath '实际的ModEngine3日志路径'
+```
+
+脚本核对日志版本，归档 DLL 日志、INI、系统信息，并保存 `launch-profile.me3` 与可选的
+`modengine3.log`，记录这些文件的时间和 SHA-256。附带配置反映的是收集时内容，而非自动
+证明它就是启动时内容，因此不要先改配置。省略 `-GameExePath` 可依赖 DLL 的运行时
+指纹，但本轮请尽量填写。归档可能含本地用户名、路径和其他 MOD 配置；公开反馈前可脱敏。
+
+### 三次启动
+
+| 标签 | 加载设置 | 操作与预期 |
+| --- | --- | --- |
+| `v103-early-toggle` | HDR 项放后面，同时保留 `load_early = true` 与 `initializer = { function = "elden_ring_windowed_hdr_init" }` | 无边框下开启 → 关闭 → 开启 HDR；应正常 HDR → SDR → HDR，无灰雾/过曝；保持 HDR 开启退出。 |
+| `v103-late-toggle` | HDR 项仍放后面，只删除该项的 `load_early` 和 `initializer`，模拟此前失败配置 | 先记下启动恢复状态；打开设置页检查是否可选，执行关闭 → 开启。若初始为关，改为开启 → 关闭 → 开启。画面应正确切换；保持 HDR 开启退出。 |
+| `v103-late-reload-windowed` | 与第二次相同 | 不打开设置页先观察恢复；再切普通窗口化，测试 HDR 开关、Alt+Tab，以及当前屏 Windows HDR 关闭 → 开启（每步等约 2 秒）。Windows HDR 关闭应恢复 SDR，重开应恢复 HDR；如有第二屏，可再移动一次。 |
+
+若第二次仍灰显、画面异常或崩溃，停止本轮，收集已有日志即可，不必继续第三次。
+若第二/三次只有启动状态没有恢复，也要如实记录，不要用手动开启后的画面代替启动恢复。
+过晚加载时，游戏可能在 MOD 接管前已经清掉保存值；这与“恢复后仍不能打开 HDR”要区分。
+测试后还原正常的 early + initializer 配置。
+
+### 日志判定（由 Agent 检查即可）
+
+- 每份首行为 1.0.3；被动 DXGI/AGS 导入安装先于哈希/目标解析，游戏 Hook 全套通过。
+- 正常 early 组应记录显式 initializer 成功。`factory_captured=false` 的初始化快照本身不算
+  故障，之后必须看到正常工厂/交换链捕获或成功的晚捕获链。
+- 晚组可能因提前安装观测已经捕获到创建过程，**没有 `LATE CAPTURE` 不等于失败**。
+  若没有触发晚捕获，只能证明时序改进有效，不能宣称补捕获分支已经实机覆盖。
+- 若触发补捕获，应看到 `LATE CAPTURE: attached`，历史标签为 unknown；随后成功的
+  SDR 基线日志含 `hdr_ready=true`，或外部成功 SDR 提交与 Present 使候选重新检查。
+  不得在基线未知时直接出现内部 HDR override 或受管 PQ。
+- HDR/SDR 受管调用均成功；窗口变化与 Windows HDR 热切换仍按 Advanced Color 当前模式
+  恢复。单次“基线未就绪”的暂时拒绝要结合后续恢复判断，不能仅搜索到错误单词就判失败。
+- `attachment rejected`、持续 `baseline pending`、未知外部 Hook 或 failed 锁存需要保留
+  原因；安全拒绝不是实机 HDR 验收通过。
+
 ## 已完成的关键基线
 
 2026-08-30 已完成 0.3.0 至 0.5.0 的分层测试：

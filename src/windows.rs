@@ -236,6 +236,7 @@ unsafe extern "system" {
     fn DisableThreadLibraryCalls(module: Module) -> i32;
     fn FlushInstructionCache(process: Handle, base_address: *const c_void, size: usize) -> i32;
     fn GetCurrentProcess() -> Handle;
+    fn GetCurrentProcessId() -> u32;
     fn GetModuleFileNameW(module: Module, filename: *mut u16, size: u32) -> u32;
     fn GetModuleHandleExW(
         flags: u32,
@@ -265,6 +266,7 @@ unsafe extern "system" {
 
 #[link(name = "user32")]
 unsafe extern "system" {
+    fn GetWindowThreadProcessId(window: *mut c_void, process_id: *mut u32) -> u32;
     fn GetDisplayConfigBufferSizes(
         flags: u32,
         number_of_paths: *mut u32,
@@ -279,6 +281,14 @@ unsafe extern "system" {
         current_topology_id: *mut u32,
     ) -> i32;
     fn DisplayConfigGetDeviceInfo(request: *mut DisplayConfigDeviceInfoHeader) -> i32;
+}
+
+pub fn window_belongs_to_current_process(window: *mut c_void) -> bool {
+    let mut process_id = 0;
+    // HWND is an opaque handle validated by user32, not a dereferenced pointer.
+    !window.is_null()
+        && unsafe { GetWindowThreadProcessId(window, &mut process_id) } != 0
+        && process_id == unsafe { GetCurrentProcessId() }
 }
 
 pub fn query_display_advanced_color(

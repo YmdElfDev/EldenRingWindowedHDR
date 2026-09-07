@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory)]
     [string] $LogPath,
@@ -6,13 +6,38 @@ param(
     [Parameter(Mandatory)]
     [string] $Label,
 
-    [string] $GameExePath
+    [string] $GameExePath,
+
+    [string] $ProfilePath,
+
+    [string] $LoaderLogPath
 )
 
 # 保存此脚本时使用 UTF-8 with BOM，以兼容 Windows PowerShell 5.1 和 PowerShell 7。
 $ErrorActionPreference = 'Stop'
 $RepositoryRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $ResolvedLogPath = (Resolve-Path -LiteralPath $LogPath).Path
+# Resolve optional evidence before creating an archive. Never infer which
+# profile or loader log was used from unrelated files in a MOD directory.
+$ExtraEvidence = @()
+foreach ($Entry in @(
+    @{ Source = $ProfilePath; Name = 'launch-profile.me3'; Kind = 'ME3 profile' },
+    @{ Source = $LoaderLogPath; Name = 'modengine3.log'; Kind = 'ME3 loader log' }
+)) {
+    if (-not [string]::IsNullOrWhiteSpace($Entry.Source)) {
+        $Item = Get-Item -LiteralPath (Resolve-Path -LiteralPath $Entry.Source).Path
+        if ($Item.PSIsContainer) {
+            throw "Expected an evidence file, not a directory: $($Item.FullName)"
+        }
+        $ExtraEvidence += @{
+            Item = $Item; Name = $Entry.Name; Kind = $Entry.Kind
+            Hash = (Get-FileHash -LiteralPath $Item.FullName -Algorithm SHA256).Hash
+        }
+    }
+}
+if (-not [string]::IsNullOrWhiteSpace($GameExePath)) {
+    $GameExePath = (Resolve-Path -LiteralPath $GameExePath).Path
+}
 $ProjectVersion = (Select-String -LiteralPath (Join-Path $RepositoryRoot 'Cargo.toml') -Encoding UTF8 -Pattern '^version\s*=\s*"([^"]+)"$').Matches.Groups[1].Value
 if ([string]::IsNullOrWhiteSpace($ProjectVersion)) {
     throw 'Cannot read package version from Cargo.toml'
@@ -61,6 +86,23 @@ $SystemLines.Add("Loaded DLL from log: $LoggedDllPath")
 $SystemLines.Add("Computer: $env:COMPUTERNAME")
 $SystemLines.Add("OS: $([System.Environment]::OSVersion.VersionString)")
 $SystemLines.Add("PowerShell: $($PSVersionTable.PSVersion)")
+foreach ($Entry in $ExtraEvidence) {
+    $Destination = Join-Path $ResultRoot $Entry.Name
+    Copy-Item -LiteralPath $Entry.Item.FullName -Destination $Destination
+    if ((Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash -ne $Entry.Hash) {
+        throw "Evidence changed during collection; archive is incomplete: $($Entry.Item.FullName)"
+    }
+    $SystemLines.Add("$($Entry.Kind) source: $($Entry.Item.FullName)")
+    $SystemLines.Add("$($Entry.Kind) last write: $($Entry.Item.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss.fff zzz'))")
+    $SystemLines.Add("$($Entry.Kind) SHA-256: $($Entry.Hash)")
+}
+if ([string]::IsNullOrWhiteSpace($ProfilePath)) {
+    $SystemLines.Add('ME3 profile: -ProfilePath not supplied; load order and initializer settings cannot be inferred from this archive')
+    Write-Warning 'For loading-timing tests, supply -ProfilePath and collect before editing that profile again.'
+}
+if ([string]::IsNullOrWhiteSpace($LoaderLogPath)) {
+    $SystemLines.Add('ME3 loader log: -LoaderLogPath not supplied')
+}
 
 try {
     $OperatingSystem = Get-CimInstance Win32_OperatingSystem
@@ -116,6 +158,8 @@ Alt+Tab 结果：
 是否出现灰雾、过曝、黑位抬升、颜色异常、明显色带、闪屏或黑屏：
 OBS 是否关闭；若开启，请记录视频格式、色彩空间和游戏是否最小化：
 同时加载的 MOD / Overlay：
+启动配置中的位置、load_early 和 initializer（附带配置仅反映收集时状态）：
+本次配置是否在退出游戏后、收集日志前被修改：
 其他备注：
 "@ | Set-Content -LiteralPath (Join-Path $ResultRoot 'observations.txt') -Encoding utf8
 

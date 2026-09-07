@@ -1,11 +1,99 @@
 # 《艾尔登法环》窗口态原生 HDR 可行性分析
 
-分析日期：2026-09-04
+分析日期：2026-09-07
 实机目标：App Ver. 1.16.2 / `eldenring.exe` 2.6.2.0 与 App Ver. 1.17 / `eldenring.exe` 2.7.0.0
 阶段：0.6.0 已在首台 NVIDIA 实机通过无边框/普通窗口化 HDR、SDR 恢复与开关持久化；
 0.6.1 完成最终审计补丁；1.0.0 已完成双版本动态解析器实机验收；1.0.1 的 8 bpc 与跨屏恢复
 已通过 NVIDIA 实机，但同屏 Windows HDR 热切换暴露陈旧 DXGI 输出描述；1.0.2 已改用
-DisplayConfig Advanced Color 热状态，并通过当前 NVIDIA／App Ver. 1.17 真实游戏复测
+DisplayConfig Advanced Color 热状态，并通过当前 NVIDIA／App Ver. 1.17 真实游戏复测；
+1.0.3 提前观测已通过当前 NVIDIA／1.17 三次真实游戏回归；晚捕获兜底本轮未触发
+
+## 1.0.3：加载时序与已有交换链恢复
+
+### 已确认的复现与证据边界
+
+2026-09-06 的四份 1.0.2 归档（`20260906-221107`、`221230`、`221336`、`221435`）
+均为同一 DLL 版本和目标 EXE，归档日志的 SHA-256 与 `system.txt` 相符：
+
+| 配置位置 | early + initializer | 日志与维护者结果 |
+| --- | --- | --- |
+| 前面 | 两者均有 | 捕获工厂/交换链，PQ 与 SDR 恢复成功。 |
+| 前面 | 两者均无 | 本次仍及时捕获，PQ 与 SDR 恢复成功；不证明这种写法可靠。 |
+| 后面 | 两者均无 | 没有工厂/交换链捕获，后端报 `was not captured`，候选持续 false、菜单灰显。 |
+| 后面 | 两者均有 | 捕获工厂/交换链，PQ 与 SDR 恢复成功。 |
+
+失败组结构解析只用约 1222 ms，初始化约 1460 ms 完成；因此不能把“扫描超过某一秒数”
+定为根因。IAT Hook 只能捕获之后经此导入创建的工厂；即使交换链稍后创建，先前存在但
+未被捕获的工厂仍可绕过观测。ModEngine3 按 early/late 分组，并非单凭配置文字先后顺序。
+已确认的直接故障是缺少交换链观测记录，加载时序是这组对照支持的原因；没有证据指认
+某一个其他 MOD 必然冲突。
+
+issue #1 的 sleeper286 完整日志也在同一环节失败，且未进入输出 HDR 能力检查；MeliMeli0
+的摘录一致，但没有完整归档，暂定同类问题，不能断言所有机器具有完全相同的时序根因。
+旧 `elden_ring_borderless_hdr_init` 仍是有效兼容别名，不是这次故障原因；发布建议使用
+`elden_ring_windowed_hdr_init`。本轮不更改维护者在仓库外的实际启动配置。
+
+### 已实现
+
+1. 在工作线程中先安装被动 DXGI/AGS 导入观测，再计算磁盘哈希与解析内部目标；仍不在
+   `DllMain` 中执行扫描或 COM 操作。只有整组兼容性与 Hook 前提通过，才启用 HDR 行为。
+2. 后端回调提供由游戏持有的活体交换链时，允许限次补捕获；不遍历进程内存，不解引用
+   缓存的悬空地址。校验 IUnknown/IDXGISwapChain/3、完整接口槽、可执行地址、当前进程
+   HWND、10 位 flip-model 描述和安装时虚表稳定性，并沿用对象级影子表与前置 Hook 链。
+   现有接口返回不同对象地址的包装器安全拒绝，避免把同一交换链拆成两个颜色空间所有者。
+3. 补捕获只安装观测。历史标签为 unknown，不能假装知道加载前是 P709；
+   [IDXGISwapChain3 的公开接口](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_4/nn-dxgi1_4-idxgiswapchain3)
+   提供 `SetColorSpace1`，没有对应的当前交换链颜色空间 getter。
+4. 只有已观察到成功 SDR 提交且已经过 Present，或在原生 SDR 状态、Windows HDR 活动、
+   严格窗口态候选和原始 DXGI setter 均通过时，在 Present 前成功建立 P709 基线，才允许
+   后续原有 HDR/PQ 状态机。补捕获过程不会主动提交 PQ。未知外部 setter、API 失败或
+   颜色空间所有权竞争均保守拒绝；不会根据输出 PQ 倒推游戏已经渲染 HDR。
+5. 单个连续后端对象最多三次附件重试，间隔至少 500 ms；基线候选临时失败也有限次、限流，
+   输出 revision 变化可重新检查。实际基线 API 失败或竞争锁存，不逐帧刷日志或反复写标签。
+6. 日志区分 initializer 是否被调用、Hook 安装、工厂捕获、交换链捕获以及 HDR 基线就绪。
+   `initialization completed successfully` 仍只表示初始化完成，不等于 HDR 已生效。
+
+### 限制与验证状态
+
+推荐配置仍同时使用 `load_early = true` 与显式 initializer；恢复机制不是随意晚加载的保证。
+若游戏已在 DLL 生效前把保存的 HDR 值清为关闭，补捕获不会猜测用户原意、改写存档或恢复
+旧值，可能需要手动开启一次。不同 COM 指针的包装器、未知颜色空间 Hook 等情形会保留
+原生行为并记录原因。
+
+已增加状态机与模拟 COM 交换链测试，覆盖初始化授权、引用平衡、实际影子 Hook 转发、
+未建立基线时拒绝 HDR、外部 SDR/PQ、API 失败、并发 epoch、坏指针/虚表及限次重试。
+模拟 COM 测试使用自建隐藏 HWND，不代表 D3D12 驱动或游戏内 HDR 视觉验证。
+当前测试计划见 [testing.zh-CN.md](testing.zh-CN.md) 顶部；未将 1.0.2 的成功结果冒充
+1.0.3 晚捕获路径的实机验证。
+
+### 2026-09-07 三次真实游戏回归
+
+已核对 `20260907-003353-v103-early-toggle`、`20260907-003553-v103-late-toggle` 与
+`20260907-003916-v103-late-reload-windowed`。三份日志、三份 `.me3` 和三份加载器日志的
+SHA-256 均与各自 `system.txt` 相符；INI 相同，均为 1.0.3 `windowed_hdr`。游戏是已知
+1.17 指纹，环境仍为 RTX 4090 D／Windows 11 build 26200／驱动 `32.0.16.1074`；系统还列出
+AMD 集显，但这不是 AMD 作为游戏渲染 GPU 的新验收。
+
+| 归档 | 关键时间（DLL 日志 ms） | 已确认结果 |
+| --- | --- | --- |
+| `003353-v103-early-toggle` | initializer 成功 4514；工厂 9398；交换链 10514 | early + initializer，菜单正常，2 次 PQ、1 次 SDR 恢复。 |
+| `003553-v103-late-toggle` | 工厂 14；交换链 663；初始化 1666 | 两项均关闭；11979 ms 启动 PQ 早于首次菜单查询；2 次 PQ、1 次 SDR 恢复。 |
+| `003916-v103-late-reload-windowed` | 工厂 12；交换链 577；初始化 1408 | 两项均关闭；11609 ms 启动 PQ 早于首次菜单查询；2560×1440 ResizeBuffers 后重提交、双屏移动及系统 HDR 状态变化，共 5 次 PQ、3 次 SDR 恢复。 |
+
+ME3 0.13.0 的实际 `attach_config` 与归档配置相符，后两次确为 late 列表末项且
+`initializer=None`，不是意外沿用了 early 配置。14 次受管 `SetColorSpace1` 全部返回
+`0x00000000, success=true`，无漏捕获、兼容性失败、SAFETY、非零 HRESULT 或加载器错误。
+晚加载警告是这两组刻意移除 initializer 的预期提示，不是功能失败。
+
+第三次中，主屏 Windows HDR 关闭后原始 DXGI 仍为 PQ，Advanced Color 已变为 WCG，MOD
+成功恢复 P709。随后 48286 ms 游戏 HDR 配置被写为关闭；53757 ms 系统重开 HDR 后菜单
+恢复可用，直到 61334 ms 游戏 HDR 重新被设为开启，才在 61343 ms 提交 PQ。因此该段证明
+热状态与设置响应正常，不能声称覆盖了“不改游戏设置的同屏自动 HDR 恢复”。移到副屏、
+关闭副屏 HDR 后成功恢复 SDR，再移回 HDR 主屏时则在保留 HDR 请求下自动恢复 PQ。
+
+维护者反馈三次均未发现问题，属于本轮视觉结论；三份 `observations.txt` 仍为空模板，
+不据此编造 Alt+Tab 等逐项细节。**三次均没有 `LATE CAPTURE`：已确认提前观测修复了本机
+此前失败的加载配置；补捕获、未知基线建立和第三方机器 issue 是否完全解决仍待对应证据。**
 
 ## 结论
 

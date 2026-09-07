@@ -534,7 +534,17 @@ unsafe extern "system" fn hdr_backend_actual_query_hook(
     let disabled = unsafe { *backend.add(HDR_BACKEND_DISABLED_OFFSET) };
     let capability_flags = unsafe { *backend.add(HDR_BACKEND_CAPABILITY_FLAGS_OFFSET) };
     let swap_chain = unsafe { *backend.cast::<*mut c_void>() };
-    dxgi::note_game_backend_swap_chain(swap_chain);
+    let experiment = HDR_BACKEND_EXPERIMENT_ENABLED.load(Ordering::Acquire);
+    let synchronize_color_space = HDR_BACKEND_COLOR_SPACE_SYNC_ENABLED.load(Ordering::Acquire);
+    // Recovery may install observation hooks, but is armed only after the entire
+    // verified HDR hook bundle succeeds. The callback owns a live game reference.
+    unsafe {
+        dxgi::note_game_backend_swap_chain(
+            swap_chain,
+            native_actual,
+            experiment && synchronize_color_space,
+        )
+    };
     // The backend pointer is the exact object used by the candidate check.
     // Polling here shares the same 500 ms limiter as Present and covers DXGI
     // implementations whose queried interface pointer differs from the one
@@ -542,8 +552,6 @@ unsafe extern "system" fn hdr_backend_actual_query_hook(
     unsafe { dxgi::poll_active_output_environment(swap_chain, "HDR backend") };
     let backend_requested_hdr = disabled == 0;
     let live_hdr = LIVE_HDR_SETTING.load(Ordering::Acquire);
-    let experiment = HDR_BACKEND_EXPERIMENT_ENABLED.load(Ordering::Acquire);
-    let synchronize_color_space = HDR_BACKEND_COLOR_SPACE_SYNC_ENABLED.load(Ordering::Acquire);
     let windowed_mode = HDR_WINDOWED_AVAILABILITY_ENABLED.load(Ordering::Acquire);
     let capable = capability_flags & HDR_BACKEND_HDR_CAPABILITY_FLAG != 0;
     // Before the settings-copy observer runs, the backend's verified inverse
@@ -679,7 +687,7 @@ unsafe fn candidate_is_eligible(swap_chain: *mut c_void, revision: usize, contex
 fn log_color_space_request_error_once(error: String) {
     if !HDR_COLOR_SPACE_REQUEST_ERROR_LOGGED.swap(true, Ordering::AcqRel) {
         log(format!(
-            "HDR color-space synchronization request failed; internal HDR emulation will remain disabled: {error}"
+            "HDR color-space synchronization request rejected; internal HDR emulation is disabled for this request (recovery status is logged separately): {error}"
         ));
     }
 }
