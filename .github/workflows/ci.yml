@@ -44,4 +44,6 @@ jobs:
           path: |
             dist/EldenRingWindowedHDR-${{ env.PACKAGE_VERSION }}.zip
             dist/EldenRingWindowedHDR-${{ env.PACKAGE_VERSION }}.zip.sha256
+            dist/EldenRingWindowedHDR-${{ env.PACKAGE_VERSION }}-source.zip
+            dist/EldenRingWindowedHDR-${{ env.PACKAGE_VERSION }}-source.zip.sha256
           if-no-files-found: error

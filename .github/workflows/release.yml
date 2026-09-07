@@ -46,11 +46,13 @@ jobs:
         run: |
           $archive = "dist/EldenRingWindowedHDR-$env:PACKAGE_VERSION.zip"
           $checksum = "$archive.sha256"
+          $sourceArchive = "dist/EldenRingWindowedHDR-$env:PACKAGE_VERSION-source.zip"
+          $sourceChecksum = "$sourceArchive.sha256"
           gh release view $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY *> $null
           if ($LASTEXITCODE -eq 0) {
-              gh release upload $env:GITHUB_REF_NAME $archive $checksum --clobber --repo $env:GITHUB_REPOSITORY
+              gh release upload $env:GITHUB_REF_NAME $archive $checksum $sourceArchive $sourceChecksum --clobber --repo $env:GITHUB_REPOSITORY
               gh release edit $env:GITHUB_REF_NAME --title "Elden Ring Native Windowed HDR $env:PACKAGE_VERSION" --notes-file RELEASE_NOTES.md --latest --repo $env:GITHUB_REPOSITORY
           }
           else {
-              gh release create $env:GITHUB_REF_NAME $archive $checksum --verify-tag --title "Elden Ring Native Windowed HDR $env:PACKAGE_VERSION" --notes-file RELEASE_NOTES.md --latest --repo $env:GITHUB_REPOSITORY
+              gh release create $env:GITHUB_REF_NAME $archive $checksum $sourceArchive $sourceChecksum --verify-tag --title "Elden Ring Native Windowed HDR $env:PACKAGE_VERSION" --notes-file RELEASE_NOTES.md --latest --repo $env:GITHUB_REPOSITORY
           }

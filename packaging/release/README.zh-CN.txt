@@ -110,4 +110,9 @@ Windows DisplayConfig 当前活动模式，并在当前 NVIDIA／1.17 实机通�
 许可证
 ------
 
-本项目以 MIT License 开源，详见 LICENSE.txt 和 THIRD_PARTY_NOTICES.txt。
+Copyright (C) 2026 Luna (a492219408)。
+本项目以 GPL-3.0-only 开源，仅限 GPL 第 3 版，不是“第 3 版或更新版本”。
+详见 LICENSE.txt、COPYRIGHT.txt 与 THIRD_PARTY_NOTICES.txt；第三方 MIT 部分保留原条款。
+本版本对应源码：
+https://github.com/a492219408/EldenRingWindowedHDR/releases
+与运行包一同提供的 -source.zip 为对应源码包。

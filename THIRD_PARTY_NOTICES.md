@@ -1,12 +1,18 @@
-# 第三方代码声明
+# Third-party software notices
 
-`src/dxgi.rs`、`src/windows.rs` 与 `src/logger.rs` 的基础 Hook、Windows FFI 和日志实现改编自
-本机参考项目 `UnlockTheFps`。该项目采用 MIT License：
+The project as a whole is GPL-3.0-only. Copyright (C) 2026 Luna (a492219408).
+This does not replace the original notices for incorporated third-party portions.
+
+Parts of `src/dxgi.rs`, `src/windows.rs`, and `src/logger.rs` were adapted from
+[UnlockTheFps](https://github.com/a492219408/EldenRing-UnlockTheFps).
+Its original MIT copyright, permission and warranty terms are retained verbatim
+in [LICENSES/UnlockTheFps-MIT.txt](LICENSES/UnlockTheFps-MIT.txt):
 
 ```text
 Copyright (c) 2026 YmdElf
 Copyright (c) 2025 Luca2040
 ```
 
-本仓库保留了其对象级影子虚表、Overlay 链式调用、PE 导入表检查和对应压力测试，并将业务
-逻辑改为 HDR 状态观测与受保护的 PQ 实验。完整 MIT 条款见 `LICENSE`。
+The runtime package also reproduces these full MIT terms in
+`THIRD_PARTY_NOTICES.txt`. Game binaries, assets and unrelated third-party mods
+are not distributed by this project and are not relicensed by this notice.

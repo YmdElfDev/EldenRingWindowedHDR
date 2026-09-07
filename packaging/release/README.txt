@@ -127,5 +127,9 @@ official matchmaking with anti-cheat bypassed.
 LICENSE
 -------
 
-Open source under the MIT License. See LICENSE.txt and
-THIRD_PARTY_NOTICES.txt.
+Copyright (C) 2026 Luna (a492219408).
+Open source under GPL-3.0-only (version 3 only, not any later version).
+See LICENSE.txt, COPYRIGHT.txt, and THIRD_PARTY_NOTICES.txt; incorporated MIT
+portions retain their original terms. Corresponding source for this release:
+https://github.com/a492219408/EldenRingWindowedHDR/releases
+The matching -source.zip is provided alongside the runtime archive.

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Luna (a492219408)
+// Adapted third-party portions retain the notices in THIRD_PARTY_NOTICES.md.
 #![deny(unsafe_op_in_unsafe_fn)]
 // Windows requires the mixed-case DllMain entry-point spelling.
 #![allow(non_snake_case)]

@@ -10,7 +10,9 @@ param(
 
     [string] $ProfilePath,
 
-    [string] $LoaderLogPath
+    [string] $LoaderLogPath,
+
+    [string] $OutputRoot
 )
 
 # 保存此脚本时使用 UTF-8 with BOM，以兼容 Windows PowerShell 5.1 和 PowerShell 7。
@@ -66,7 +68,10 @@ if ([string]::IsNullOrWhiteSpace($SafeLabel)) {
 }
 
 $Timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$ResultRoot = Join-Path $RepositoryRoot "test-results\$Timestamp-$SafeLabel"
+if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
+    $OutputRoot = Join-Path $RepositoryRoot 'test-results'
+}
+$ResultRoot = Join-Path ([System.IO.Path]::GetFullPath($OutputRoot)) "$Timestamp-$SafeLabel"
 $null = New-Item -ItemType Directory -Force -Path $ResultRoot
 
 Copy-Item -LiteralPath $ResolvedLogPath -Destination (Join-Path $ResultRoot 'EldenRingWindowedHDR.log')

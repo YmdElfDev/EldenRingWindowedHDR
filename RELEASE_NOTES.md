@@ -1,4 +1,14 @@
-# Elden Ring Native Windowed HDR 1.0.2
+# Elden Ring Native Windowed HDR 1.0.3
+
+- Installs passive DXGI observation before executable hashing/signature scanning, reducing missed factory and swap-chain creation during late loading.
+- Adds bounded, validated recovery for an existing swap chain; unknown color-space history never directly enables HDR/PQ.
+- Improves loading diagnostics and collects optional ME3 profile/loader logs; Unicode labels work in PowerShell 7 and Windows PowerShell 5.1.
+- Keeps `load_early = true` and the explicit initializer as the recommended configuration.
+- Uses GPL-3.0-only, Copyright (C) 2026 Luna (a492219408), while retaining original MIT third-party notices. Releases include a matching source ZIP.
+
+Three NVIDIA/App Ver. 1.17 runs passed the early-observation path and all 14 recorded managed color-space submissions. The late-capture fallback itself was not triggered and remains unverified in the real game. This is not universal AMD/Intel or overlay validation.
+
+## Elden Ring Native Windowed HDR 1.0.2
 
 Windows HDR hot-change correctness update.
 

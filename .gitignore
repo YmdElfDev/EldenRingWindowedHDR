@@ -10,6 +10,9 @@
 *.dmp
 
 # 本机 IDE 元数据
+# AI 工作说明只在私有仓库维护，本地副本不得跟踪。
+AGENTS.md
+/.private/
 /.idea/
 *.iml
 
