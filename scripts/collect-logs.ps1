@@ -9,15 +9,17 @@ param(
     [string] $GameExePath
 )
 
+# 保存此脚本时使用 UTF-8 with BOM，以兼容 Windows PowerShell 5.1 和 PowerShell 7。
 $ErrorActionPreference = 'Stop'
-$RepositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$RepositoryRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $ResolvedLogPath = (Resolve-Path -LiteralPath $LogPath).Path
-$ProjectVersion = (Select-String -Path (Join-Path $RepositoryRoot 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"$').Matches.Groups[1].Value
+$ProjectVersion = (Select-String -LiteralPath (Join-Path $RepositoryRoot 'Cargo.toml') -Encoding UTF8 -Pattern '^version\s*=\s*"([^"]+)"$').Matches.Groups[1].Value
 if ([string]::IsNullOrWhiteSpace($ProjectVersion)) {
     throw 'Cannot read package version from Cargo.toml'
 }
 
-$FirstLogLine = Get-Content -LiteralPath $ResolvedLogPath -TotalCount 1
+# 按 UTF-8 读取 MOD 日志，避免 Windows PowerShell 5.1 将无 BOM 的 UTF-8 当作 ANSI。
+$FirstLogLine = Get-Content -LiteralPath $ResolvedLogPath -TotalCount 1 -Encoding UTF8
 if ($FirstLogLine -notmatch '^\[\s*\d+ ms\]\s+EldenRingWindowedHDR\s+([^\s]+)\s+starting from\s+(.+)$') {
     throw "The selected file does not begin with a recognizable EldenRingWindowedHDR startup line: $ResolvedLogPath"
 }
@@ -29,9 +31,13 @@ if ($LoggedModVersion -ne $ProjectVersion) {
 
 $ResolvedLogItem = Get-Item -LiteralPath $ResolvedLogPath
 $LogHash = (Get-FileHash -LiteralPath $ResolvedLogPath -Algorithm SHA256).Hash
-$SafeLabel = ($Label.Trim() -replace '[^0-9A-Za-z._-]', '_')
+
+# 保留中文等 Unicode 字符，只替换 Windows 文件名禁用字符和 ASCII 控制字符。
+$SafeLabel = $Label.Trim() -replace '[<>:"/\\|?*\x00-\x1F]', '_'
+# Windows 常规文件/目录名称不能以空格或句点结尾。
+$SafeLabel = $SafeLabel -replace '[. ]+$', ''
 if ([string]::IsNullOrWhiteSpace($SafeLabel)) {
-    throw 'Label must contain at least one safe filename character'
+    throw 'Label must not be empty after filename sanitization'
 }
 
 $Timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
