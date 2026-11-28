@@ -10,13 +10,13 @@ Enable Elden Ring's native HDR rendering in **Borderless Windowed** and **Window
 
 ## Requirements and use
 
-The Windows x64 DLL imports VCRUNTIME140.dll. If it is missing, install the Microsoft Visual C++ v14 x64 Redistributable. https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/
-
 - An HDR-capable display, with Windows **Use HDR** enabled for the display showing the game.
 - ModEngine3. Offline play only; do not enter official matchmaking with anti-cheat bypassed.
 - A compatible game executable and 10-bit flip-model game swap chain. An 8-bpc display wire format is allowed when Windows HDR is active, with a precision warning; use 10 bpc when available.
 
 Download a release, extract it, and launch the included `EldenRingWindowedHDR.me3` with ModEngine3. Select Borderless Windowed or Windowed in the game, then enable HDR in its settings. Keep the DLL and INI together. The default INI uses `mode = windowed_hdr`.
+
+In the player ZIP, open `EldenRingWindowedHDR.me3` from the extracted `EldenRingWindowedHDR/` folder. The quick guide is `README.txt`, settings are in `natives/EldenRingWindowedHDR.ini`, full guides are in `docs/`, and notices are in `licenses/`.
 
 When merging this mod into another profile, keep both loading settings in its DLL entry:
 

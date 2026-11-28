@@ -48,7 +48,6 @@ static INITIALIZATION_LOGGER: OnceLock<Logger> = OnceLock::new();
 pub unsafe extern "system" fn DllMain(module: Module, reason: u32, _reserved: *mut c_void) -> i32 {
     if reason == DLL_PROCESS_ATTACH {
         DLL_MODULE.store(module, Ordering::Release);
-        unsafe { windows::disable_thread_notifications(module) };
         start_initialization();
     }
     1

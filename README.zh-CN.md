@@ -10,13 +10,13 @@
 
 ## 使用要求与安装
 
-Windows x64 版 DLL 依赖 VCRUNTIME140.dll。系统缺少此文件时，安装 Microsoft Visual C++ v14 x64 可再发行组件。https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/
-
 - 支持 HDR 的显示器，并在 Windows 中为当前显示游戏的显示器开启“使用 HDR”。
 - ModEngine3；仅限离线使用，不要在绕过反作弊后进入官方匹配。
 - 兼容的游戏 EXE 和 10 位 flip-model 游戏交换链。活动线缆格式可以为 8 bpc，但会有输出精度警告；条件允许时优先使用 10 bpc。
 
 完整解压发布包，用 ModEngine3 启动附带的 `EldenRingWindowedHDR.me3`。在游戏中选择无边框或窗口化，再到设置页开启 HDR。DLL 与 INI 保持同目录，默认配置为 `mode = windowed_hdr`。
+
+玩家包解压后，从 `EldenRingWindowedHDR/` 打开 `EldenRingWindowedHDR.me3`。根目录的 `README.txt` 是快速说明，配置在 `natives/EldenRingWindowedHDR.ini`，完整说明在 `docs/`，许可在 `licenses/`。
 
 合并到其他启动配置时，在本 MOD 的 DLL 项中同时保留两项加载设置：
 

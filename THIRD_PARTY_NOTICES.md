@@ -17,4 +17,4 @@ The runtime package also reproduces these full MIT terms in
 `THIRD_PARTY_NOTICES.txt`. Game binaries, assets and unrelated third-party mods
 are not distributed by this project and are not relicensed by this notice.
 
-The Rust standard library retains its original licenses. The full compiler-supplied notices accompany the DLL in Rust-COPYRIGHT-library.html and the source in third_party/Rust-COPYRIGHT-library.html.
+The Rust standard library retains its original licenses. The full compiler-supplied notices accompany the DLL in licenses/Rust-COPYRIGHT-library.html and the source in third_party/Rust-COPYRIGHT-library.html.

@@ -36,7 +36,7 @@ if ($SkipBuild) {
 }
 
 $DistributionRoot = [System.IO.Path]::GetFullPath((Join-Path $RepositoryRoot 'dist'))
-$PackageRoot = [System.IO.Path]::GetFullPath((Join-Path $DistributionRoot "EldenRingWindowedHDR-$Version"))
+$PackageRoot = [System.IO.Path]::GetFullPath((Join-Path $DistributionRoot 'EldenRingWindowedHDR'))
 if (-not $PackageRoot.StartsWith($DistributionRoot + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) {
     throw "Refusing to package outside $DistributionRoot"
 }
@@ -46,21 +46,25 @@ $SourceArchivePath = Join-Path $DistributionRoot "EldenRingWindowedHDR-v$Version
 foreach ($path in @($PackageRoot, $ArchivePath, "$ArchivePath.sha256", $SourceArchivePath, "$SourceArchivePath.sha256")) {
     if (Test-Path -LiteralPath $path) { throw "Release output already exists. Use a fresh checkout or output location: $path" }
 }
-$NativesDirectory = New-Item -ItemType Directory -Force -Path (Join-Path $PackageRoot 'natives')
-
-$ReleaseDirectory = Join-Path $RepositoryRoot 'target\x86_64-pc-windows-msvc\release'
-Copy-Item -LiteralPath (Join-Path $ReleaseDirectory 'EldenRingWindowedHDR.dll') -Destination $NativesDirectory.FullName
-Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'EldenRingWindowedHDR.ini') -Destination $NativesDirectory.FullName
-Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'packaging\EldenRingWindowedHDR.me3') -Destination $PackageRoot
-Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'packaging\release\README.txt') -Destination $PackageRoot
-Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'packaging\release\README.zh-CN.txt') -Destination $PackageRoot
-Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'LICENSE') -Destination (Join-Path $PackageRoot 'LICENSE.txt')
-Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'COPYRIGHT') -Destination (Join-Path $PackageRoot 'COPYRIGHT.txt')
-Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'packaging\release\THIRD_PARTY_NOTICES.txt') -Destination $PackageRoot
-
-Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'RELEASE_NOTES.md') -Destination (Join-Path $PackageRoot 'RELEASE_NOTES.txt')
-Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'third_party/Rust-COPYRIGHT-library.html') -Destination $PackageRoot
-& (Join-Path $PSScriptRoot 'write-build-info.ps1') -Dll (Join-Path $NativesDirectory.FullName 'EldenRingWindowedHDR.dll') -Version $Version -SourceArchive ([IO.Path]::GetFileName($SourceArchivePath)) -Destination (Join-Path $PackageRoot 'BUILD_INFO.json')
+$ReleaseDirectory = Join-Path $RepositoryRoot 'target/x86_64-pc-windows-msvc/release'
+$Natives = New-Item -ItemType Directory -Path (Join-Path $PackageRoot 'natives') -Force
+$Docs = New-Item -ItemType Directory -Path (Join-Path $PackageRoot 'docs') -Force
+$Licenses = New-Item -ItemType Directory -Path (Join-Path $PackageRoot 'licenses') -Force
+$Mit = New-Item -ItemType Directory -Path (Join-Path $Licenses.FullName 'LICENSES') -Force
+Copy-Item -LiteralPath (Join-Path $ReleaseDirectory 'EldenRingWindowedHDR.dll') -Destination $Natives.FullName
+Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'packaging/EldenRingWindowedHDR.me3') -Destination $PackageRoot
+Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'packaging/release/QUICKSTART.txt') -Destination (Join-Path $PackageRoot 'README.txt')
+Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'EldenRingWindowedHDR.ini') -Destination $Natives.FullName
+Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'packaging/release/README.txt') -Destination $Docs.FullName
+Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'packaging/release/README.zh-CN.txt') -Destination $Docs.FullName
+Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'RELEASE_NOTES.md') -Destination $Docs.FullName
+Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'LICENSE') -Destination $Licenses.FullName
+Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'COPYRIGHT') -Destination $Licenses.FullName
+Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'third_party/Rust-COPYRIGHT-library.html') -Destination $Licenses.FullName
+Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'THIRD_PARTY_NOTICES.md') -Destination $Licenses.FullName
+Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'LICENSES/UnlockTheFps-MIT.txt') -Destination $Mit.FullName
+Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'packaging/release/THIRD_PARTY_NOTICES.txt') -Destination $Licenses.FullName
+& (Join-Path $PSScriptRoot 'write-build-info.ps1') -Dll (Join-Path $Natives.FullName 'EldenRingWindowedHDR.dll') -Version $Version -SourceArchive "EldenRingWindowedHDR-v$Version-source.zip" -Destination (Join-Path $Docs.FullName 'BUILD_INFO.json')
 
 Compress-Archive -LiteralPath $PackageRoot -DestinationPath $ArchivePath -CompressionLevel Optimal
 $ArchiveHashPath = "$ArchivePath.sha256"
@@ -76,3 +80,6 @@ if ($LASTEXITCODE -ne 0) { throw 'Cannot export the corresponding source archive
 $SourceHash = (Get-FileHash -LiteralPath $SourceArchivePath -Algorithm SHA256).Hash.ToLowerInvariant()
 "$SourceHash  $([System.IO.Path]::GetFileName($SourceArchivePath))" | Set-Content -LiteralPath "$SourceArchivePath.sha256" -Encoding ascii
 Write-Host "Source archive:    $SourceArchivePath"
+
+& python (Join-Path $PSScriptRoot 'verify-archives.py')
+if ($LASTEXITCODE) { throw 'Archive verification failed' }

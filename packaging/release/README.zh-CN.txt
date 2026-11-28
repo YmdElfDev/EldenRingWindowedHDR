@@ -14,8 +14,6 @@ HDR 渲染链。它不是 ReShade 预设、后处理滤镜或 Auto HDR，而是�
 使用要求
 --------
 
-Windows x64 版 DLL 依赖 VCRUNTIME140.dll。系统缺少此文件时，安装 Microsoft Visual C++ v14 x64 可再发行组件。https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/
-
 App 1.17.1 和 1.17.2 的三处 HDR 代码特征离线各有唯一匹配。两个版本的完整运行时定位和实际 HDR 输出仍待实机验证。
 
 - 《艾尔登法环》；App Ver. 1.16.2 / eldenring.exe 2.6.2.0 与 App Ver. 1.17 /
@@ -116,7 +114,7 @@ Windows DisplayConfig 当前活动模式，并在当前 NVIDIA／1.17 实机通�
 
 Copyright (C) 2026 Luna (a492219408)。
 本项目以 GPL-3.0-only 开源，仅限 GPL 第 3 版，不是“第 3 版或更新版本”。
-详见 LICENSE.txt、COPYRIGHT.txt 与 THIRD_PARTY_NOTICES.txt；第三方 MIT 部分保留原条款。
+详见 licenses/LICENSE、licenses/COPYRIGHT 与 licenses/THIRD_PARTY_NOTICES.md；第三方 MIT 部分保留原条款。
 本版本对应源码：
 https://github.com/YmdElfDev/EldenRingWindowedHDR/releases
 与运行包一同提供的 -source.zip 为对应源码包。

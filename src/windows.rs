@@ -233,7 +233,6 @@ unsafe extern "system" {
         creation_flags: u32,
         thread_id: *mut u32,
     ) -> Handle;
-    fn DisableThreadLibraryCalls(module: Module) -> i32;
     fn FlushInstructionCache(process: Handle, base_address: *const c_void, size: usize) -> i32;
     fn GetCurrentProcess() -> Handle;
     fn GetCurrentProcessId() -> u32;
@@ -508,10 +507,6 @@ fn wide_name_units(value: &[u16; 32]) -> &[u16] {
 
 fn wide_name_text(value: &[u16; 32]) -> String {
     String::from_utf16_lossy(wide_name_units(value))
-}
-
-pub unsafe fn disable_thread_notifications(module: Module) {
-    let _ = unsafe { DisableThreadLibraryCalls(module) };
 }
 
 pub unsafe fn spawn_thread(start: ThreadStart) -> bool {
