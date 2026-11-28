@@ -16,7 +16,7 @@ Enable Elden Ring's native HDR rendering in **Borderless Windowed** and **Window
 
 Download a release, extract it, and launch the included `EldenRingWindowedHDR.me3` with ModEngine3. Select Borderless Windowed or Windowed in the game, then enable HDR in its settings. Keep the DLL and INI together. The default INI uses `mode = windowed_hdr`.
 
-In the player ZIP, open `EldenRingWindowedHDR.me3` from the extracted `EldenRingWindowedHDR/` folder. The quick guide is `README.txt`, settings are in `natives/EldenRingWindowedHDR.ini`, full guides are in `docs/`, and notices are in `licenses/`.
+The extracted `EldenRingWindowedHDR/` folder contains a bilingual `README.txt`, the full guides in `docs/`, and license notices in `licenses/`.
 
 When merging this mod into another profile, keep both loading settings in its DLL entry:
 

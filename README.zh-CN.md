@@ -16,7 +16,7 @@
 
 完整解压发布包，用 ModEngine3 启动附带的 `EldenRingWindowedHDR.me3`。在游戏中选择无边框或窗口化，再到设置页开启 HDR。DLL 与 INI 保持同目录，默认配置为 `mode = windowed_hdr`。
 
-玩家包解压后，从 `EldenRingWindowedHDR/` 打开 `EldenRingWindowedHDR.me3`。根目录的 `README.txt` 是快速说明，配置在 `natives/EldenRingWindowedHDR.ini`，完整说明在 `docs/`，许可在 `licenses/`。
+解压后的 `EldenRingWindowedHDR/` 内有双语快速说明 `README.txt`，完整指南在 `docs/`，许可声明在 `licenses/`。
 
 合并到其他启动配置时，在本 MOD 的 DLL 项中同时保留两项加载设置：
 
