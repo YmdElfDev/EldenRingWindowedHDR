@@ -33,7 +33,7 @@ Full player instructions are in [English TXT](packaging/release/README.txt) and 
 
 ## Compatibility and verification
 
-For App 1.17.1 and 1.17.2, each of the three HDR code signatures matches exactly once offline. The complete runtime resolver and HDR output still need an in-game check on those builds.
+For App 1.17.1 and 1.17.2, each of the three HDR code signatures matches exactly once offline. The maintainer observed native HDR working on App 1.17.2 / Calibrations 1.17.3, including with The Convergence. The test did not record output measurements for each window mode. The 1.17.1 checks cover executable signatures.
 
 App Ver. 1.16.2 / file version 2.6.2.0 and App Ver. 1.17 / file version 2.7.0.0 passed native windowed HDR, SDR restoration and saved-state regression on the maintainer's NVIDIA system. Future game updates are accepted only when unique signatures, calling relationships, vtable/RTTI and memory checks all pass. A failed check leaves native behavior intact and explains the reason in the log.
 

@@ -14,7 +14,7 @@ saved by the game. When HDR is turned off, the mod restores normal SDR output.
 REQUIREMENTS
 ------------
 
-For App 1.17.1 and 1.17.2, each of the three HDR code signatures matches exactly once offline. The complete runtime resolver and HDR output still need an in-game check on those builds.
+For App 1.17.1 and 1.17.2, each of the three HDR code signatures matches exactly once offline. The maintainer observed native HDR working on App 1.17.2 / Calibrations 1.17.3, including with The Convergence. The test did not record output measurements for each window mode. The 1.17.1 checks cover executable signatures.
 
 - Elden Ring. App Ver. 1.16.2 / eldenring.exe 2.6.2.0 and App Ver. 1.17 /
   eldenring.exe 2.7.0.0 have been tested in the real game.
