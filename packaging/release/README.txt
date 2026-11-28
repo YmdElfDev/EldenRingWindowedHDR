@@ -14,6 +14,10 @@ saved by the game. When HDR is turned off, the mod restores normal SDR output.
 REQUIREMENTS
 ------------
 
+The Windows x64 DLL imports VCRUNTIME140.dll. If it is missing, install the Microsoft Visual C++ v14 x64 Redistributable. https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/
+
+For App 1.17.1 and 1.17.2, each of the three HDR code signatures matches exactly once offline. The complete runtime resolver and HDR output still need an in-game check on those builds.
+
 - Elden Ring. App Ver. 1.16.2 / eldenring.exe 2.6.2.0 and App Ver. 1.17 /
   eldenring.exe 2.7.0.0 have been tested in the real game.
 - An HDR-capable display.

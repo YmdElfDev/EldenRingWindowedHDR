@@ -14,6 +14,10 @@ HDR 渲染链。它不是 ReShade 预设、后处理滤镜或 Auto HDR，而是�
 使用要求
 --------
 
+Windows x64 版 DLL 依赖 VCRUNTIME140.dll。系统缺少此文件时，安装 Microsoft Visual C++ v14 x64 可再发行组件。https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/
+
+App 1.17.1 和 1.17.2 的三处 HDR 代码特征离线各有唯一匹配。两个版本的完整运行时定位和实际 HDR 输出仍待实机验证。
+
 - 《艾尔登法环》；App Ver. 1.16.2 / eldenring.exe 2.6.2.0 与 App Ver. 1.17 /
   eldenring.exe 2.7.0.0 均已完成实机验证；
 - 支持 HDR 的显示器；

@@ -10,6 +10,8 @@
 
 ## 使用要求与安装
 
+Windows x64 版 DLL 依赖 VCRUNTIME140.dll。系统缺少此文件时，安装 Microsoft Visual C++ v14 x64 可再发行组件。https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/
+
 - 支持 HDR 的显示器，并在 Windows 中为当前显示游戏的显示器开启“使用 HDR”。
 - ModEngine3；仅限离线使用，不要在绕过反作弊后进入官方匹配。
 - 兼容的游戏 EXE 和 10 位 flip-model 游戏交换链。活动线缆格式可以为 8 bpc，但会有输出精度警告；条件允许时优先使用 10 bpc。
@@ -30,6 +32,8 @@ initializer = { function = "elden_ring_windowed_hdr_init" }
 详细玩家说明：[中文 TXT](packaging/release/README.zh-CN.txt)、[English TXT](packaging/release/README.txt)。
 
 ## 验证范围
+
+App 1.17.1 和 1.17.2 的三处 HDR 代码特征离线各有唯一匹配。两个版本的完整运行时定位和实际 HDR 输出仍待实机验证。
 
 App Ver. 1.16.2／文件版本 2.6.2.0 和 App Ver. 1.17／文件版本 2.7.0.0 已在维护者的 NVIDIA 环境通过窗口态 HDR、SDR 恢复和保存状态回归。未来游戏更新只有在签名唯一性、调用关系、虚表／RTTI 和内存检查全部通过后才尝试兼容；检查失败会保留原生行为并记录原因。
 

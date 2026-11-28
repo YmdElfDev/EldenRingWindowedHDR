@@ -10,6 +10,8 @@ Enable Elden Ring's native HDR rendering in **Borderless Windowed** and **Window
 
 ## Requirements and use
 
+The Windows x64 DLL imports VCRUNTIME140.dll. If it is missing, install the Microsoft Visual C++ v14 x64 Redistributable. https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/
+
 - An HDR-capable display, with Windows **Use HDR** enabled for the display showing the game.
 - ModEngine3. Offline play only; do not enter official matchmaking with anti-cheat bypassed.
 - A compatible game executable and 10-bit flip-model game swap chain. An 8-bpc display wire format is allowed when Windows HDR is active, with a precision warning; use 10 bpc when available.
@@ -30,6 +32,8 @@ initializer = { function = "elden_ring_windowed_hdr_init" }
 Full player instructions are in [English TXT](packaging/release/README.txt) and [Chinese TXT](packaging/release/README.zh-CN.txt).
 
 ## Compatibility and verification
+
+For App 1.17.1 and 1.17.2, each of the three HDR code signatures matches exactly once offline. The complete runtime resolver and HDR output still need an in-game check on those builds.
 
 App Ver. 1.16.2 / file version 2.6.2.0 and App Ver. 1.17 / file version 2.7.0.0 passed native windowed HDR, SDR restoration and saved-state regression on the maintainer's NVIDIA system. Future game updates are accepted only when unique signatures, calling relationships, vtable/RTTI and memory checks all pass. A failed check leaves native behavior intact and explains the reason in the log.
 
