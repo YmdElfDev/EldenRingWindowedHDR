@@ -1,8 +1,12 @@
 # Elden Ring Native Windowed HDR
 
+Version 1.0.4 · Luna (a492219408)
+
 [简体中文](README.zh-CN.md)
 
 Enable Elden Ring's native HDR rendering in **Borderless Windowed** and **Windowed** modes through ModEngine3. This is not Auto HDR, a ReShade preset, or an SDR-to-HDR filter. The game keeps its own HDR toggle and saved settings; the mod synchronizes PQ/SDR output with presentation.
+
+[Nexus Mods](https://www.nexusmods.com/eldenring/mods/10772) · [GitHub Releases](https://github.com/YmdElfDev/EldenRingWindowedHDR/releases)
 
 ## Requirements and use
 
@@ -52,7 +56,7 @@ The public repository contains everything required to build; no private research
 .\scripts\package.ps1 -SkipBuild
 ```
 
-The build script runs format checks, strict Clippy, tests and the release build. It uses mise-managed Cargo when available, otherwise PATH Cargo. GitHub Actions pins Rust 1.98.0. Packaging requires a clean Git checkout and produces a runtime ZIP, matching source ZIP, and SHA-256 files under `dist/`. Source archives also build without a private repository.
+The build script runs format checks, strict Clippy, tests and the release build. It uses mise-managed Cargo when available, otherwise PATH Cargo. GitHub Actions pins Rust 1.100.1. Packaging requires a clean Git checkout and produces a runtime ZIP, matching source ZIP, and SHA-256 files under `dist/`. Source archives also build without a private repository.
 
 ## License
 

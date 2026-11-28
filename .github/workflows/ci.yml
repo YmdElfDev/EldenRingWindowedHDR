@@ -1,49 +1,43 @@
-name: CI
+name: Build and verify
 
 on:
   push:
+    branches: ['**']
   pull_request:
-  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
-  build-and-package:
-    runs-on: windows-latest
-
+  build:
+    runs-on: windows-2022
     steps:
-      - name: Check out source
-        uses: actions/checkout@v7
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.98.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          targets: x86_64-pc-windows-msvc
-          components: clippy,rustfmt
-
-      - name: Format, lint, test, and build
-        shell: pwsh
-        run: .\scripts\build.ps1
-
-      - name: Package release archive
-        shell: pwsh
-        run: .\scripts\package.ps1 -SkipBuild
-
-      - name: Resolve package version
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build both packages and check the public source
         shell: pwsh
         run: |
-          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"$').Matches.Groups[1].Value
-          if ([string]::IsNullOrWhiteSpace($version)) { throw 'Cannot read Cargo package version' }
-          "PACKAGE_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-
-      - name: Upload packaged mod
-        uses: actions/upload-artifact@v7
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'MSVC x64 Build Tools are required' }
+          Import-Module (Join-Path $vs 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $vs -DevCmdArguments '-arch=x64 -host_arch=x64' -SkipAutomaticLocation
+          ./scripts/package.ps1
+          python scripts/verify-archives.py
+          if ($LASTEXITCODE) { throw 'Archive verification failed' }
+          $source = Get-ChildItem dist/*-source.zip
+          if (@($source).Count -ne 1) { throw 'Expected one source ZIP' }
+          $scratch = Join-Path $env:RUNNER_TEMP 'standalone-source'
+          Expand-Archive -LiteralPath $source.FullName -DestinationPath $scratch
+          Push-Location (Join-Path $scratch $source.BaseName)
+          try { ./scripts/build.ps1 } finally { Pop-Location }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: EldenRingWindowedHDR-${{ env.PACKAGE_VERSION }}
-          path: |
-            dist/EldenRingWindowedHDR-${{ env.PACKAGE_VERSION }}.zip
-            dist/EldenRingWindowedHDR-${{ env.PACKAGE_VERSION }}.zip.sha256
-            dist/EldenRingWindowedHDR-${{ env.PACKAGE_VERSION }}-source.zip
-            dist/EldenRingWindowedHDR-${{ env.PACKAGE_VERSION }}-source.zip.sha256
+          name: release-${{ github.sha }}
           if-no-files-found: error
+          path: |
+            dist/*.zip
+            dist/*.sha256

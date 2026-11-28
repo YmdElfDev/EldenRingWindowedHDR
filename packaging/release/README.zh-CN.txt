@@ -1,4 +1,4 @@
-Elden Ring Native Windowed HDR 1.0.3
+Elden Ring Native Windowed HDR 1.0.4
 =====================================
 
 本 MOD 的作用
@@ -114,5 +114,5 @@ Copyright (C) 2026 Luna (a492219408)。
 本项目以 GPL-3.0-only 开源，仅限 GPL 第 3 版，不是“第 3 版或更新版本”。
 详见 LICENSE.txt、COPYRIGHT.txt 与 THIRD_PARTY_NOTICES.txt；第三方 MIT 部分保留原条款。
 本版本对应源码：
-https://github.com/a492219408/EldenRingWindowedHDR/releases
+https://github.com/YmdElfDev/EldenRingWindowedHDR/releases
 与运行包一同提供的 -source.zip 为对应源码包。

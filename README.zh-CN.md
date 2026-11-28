@@ -1,8 +1,12 @@
 # Elden Ring Native Windowed HDR
 
+版本 1.0.4 · Luna (a492219408)
+
 [English](README.md)
 
 通过 ModEngine3，让《艾尔登法环》在“无边框窗口化”和普通“窗口化”下使用游戏原生 HDR 渲染。它不是 Auto HDR、ReShade 预设或 SDR 转 HDR 滤镜。HDR 开关和持久化设置仍由游戏管理，MOD 负责同步呈现时的 PQ／SDR 色彩空间。
+
+[Nexus Mods](https://www.nexusmods.com/eldenring/mods/10772) · [GitHub Releases](https://github.com/YmdElfDev/EldenRingWindowedHDR/releases)
 
 ## 使用要求与安装
 
@@ -52,7 +56,7 @@ App Ver. 1.16.2／文件版本 2.6.2.0 和 App Ver. 1.17／文件版本 2.7.0.0 
 .\scripts\package.ps1 -SkipBuild
 ```
 
-构建脚本会运行格式检查、严格 Clippy、测试和 Release 构建；优先使用 mise 管理的 Cargo，否则使用 PATH 中的 Cargo。GitHub Actions 固定 Rust 1.98.0。
+构建脚本会运行格式检查、严格 Clippy、测试和 Release 构建；优先使用 mise 管理的 Cargo，否则使用 PATH 中的 Cargo。GitHub Actions 固定 Rust 1.100.1。
 
 打包要求 Git 工作树干净，在 `dist/` 生成运行 ZIP、对应源码 ZIP 及各自 SHA-256。源码 ZIP 中也包含独立构建所需的全部公开文件。
 
